@@ -203,11 +203,6 @@ let S = null, KEY = null, SALT = null, PASS = null;
 let route = { view: 'today' };
 const ui = { clientFilter: 'active', clientQuery: '', repMode: 'month', repMonth: today().slice(0, 7), repYear: today().slice(0, 4) };
 
-async function persist() {
-  S.updatedAt = new Date().toISOString();
-  await idb.set('vault', await seal(S, KEY, SALT));
-  dirty = true; scheduleSync();
-}
 
 function freshState() {
   return {
@@ -272,11 +267,9 @@ function computeAlerts() {
   }
   const pend = S.sessions.filter(s => s.date < t && s.attendance === '已預約');
   if (pend.length) out.push({ lv: 'warn', html: `有 ${pend.length} 場過去的晤談還沒登錄出席（仍是「已預約」）`, act: `go('report')` });
-  if (gLinked() && !gToken()) out.push({ lv: 'warn', html: 'Google 同步需要重新連線（資料仍安全存在這台裝置）', act: 'gAuth()' });
+  if (hasOldVault) out.push({ lv: 'warn', html: '這台裝置還有舊版（只存在本機）的資料，點這裡匯入到雲端', act: 'migrateOld()' });
   const lb = S.lastBackup;
-  const synced = gLinked() && Date.now() - Number(localStorage.getItem('glastsync') || 0) < 14 * 86400000;
-  if (synced) { /* 已自動備份到雲端 */ } else if (!lb) out.push({ lv: 'warn', html: '還沒有建立備份。資料只存在這台裝置，建議現在備份一次。', act: `go('settings')` });
-  else if (daysBetween(lb, t) > 14) out.push({ lv: 'warn', html: `距離上次備份已 ${daysBetween(lb, t)} 天`, act: `go('settings')` });
+  if (S.clients.length && (!lb || daysBetween(lb, t) > 30)) out.push({ lv: 'info', html: lb ? `距離上次匯出備份已 ${daysBetween(lb, t)} 天（雲端已有資料，這是額外保險）` : '建議每月匯出一次加密備份，作為雲端之外的額外保險', act: `go('settings')` });
   const risky = S.clients.filter(c => ACTIVE.includes(c.status) && (c.risk || []).length);
   for (const c of risky) out.push({ lv: 'info', html: `<span class="dot"></span>&nbsp;<b>${esc(c.code)}</b> 風險標記：${c.risk.map(esc).join('、')}`, act: `go('client','${c.id}')` });
   return out;
@@ -605,11 +598,9 @@ function vSettings() {
   const rs = S.rules.slice().sort((a, b) => a.source.localeCompare(b.source) || b.effective.localeCompare(a.effective));
   h += `<div class="sec">拆帳規則 <button class="btn sm" onclick="editRule()">＋ 新增</button></div><div class="card list">${rs.map(r => `<button class="item" onclick="editRule('${r.id}')"><div class="grow"><div class="t">${SRC[r.source]}案 ${Math.round(r.rate * 100)}%</div><div class="small muted">${r.effective <= '2000-01-01' ? '一直以來' : fmtDateY(r.effective) + ' 起'} · ${r.locationId ? esc(locName(r.locationId)) : '所有地點'}</div></div>${srcBadge(r.source)}</button>`).join('')}</div>
     <p class="tiny muted" style="margin:6px 4px">比例調整時請「新增」一條有生效日的規則，不要改舊的；已經儲存的晤談會保留當時的比例。</p>`;
-  h += `<div class="sec">Google 雲端同步</div><div class="card">` + (gLinked()
-    ? `<p class="small" id="syncStatus" style="margin-top:0">${syncStatusHtml()}</p><div class="btns"><button class="btn primary" onclick="sync(true)">立即同步</button><button class="btn" onclick="gUnlink()">取消連線</button><button class="btn danger" onclick="gWipeCloud()">刪除雲端資料</button></div><p class="tiny muted" style="margin-bottom:0">雲端上只有加密後的檔案，放在你 Google 雲端硬碟裡一般看不到的 App 專屬空間。每台裝置請用同一組密碼。</p>`
-    : `<p class="small" style="margin-top:0">連線後，每次存檔都會自動加密備份到你的 Google 雲端硬碟，iPhone 和 Mac 會自動同步。Google 只看得到加密後的檔案。</p><button class="btn primary" onclick="gConnect()">連線 Google 帳號</button><p class="tiny muted" style="margin-bottom:0">會跳到 Google 登入頁，回來後請再輸入一次密碼解鎖。Google 可能顯示「應用程式未經驗證」，點「繼續」即可，這是你自己建立的應用程式。</p>`) + `</div>`;
+  h += `<div class="sec">帳號與同步</div><div class="card"><p class="small" id="syncStatus" style="margin-top:0">${syncStatusHtml()}</p><div class="btns"><button class="btn" onclick="signOutAll()">登出 Google</button></div><p class="tiny muted" style="margin-bottom:0">資料即時存在雲端（Google 台灣資料中心），每筆紀錄都在這台裝置上先用你的密碼加密才上傳，Google 看不到內容。沒網路時照常使用，連上網路後自動上傳。</p></div>`;
   h += `<div class="sec">手動備份</div><div class="card">
-    <p class="small" style="margin-top:0">備份檔是加密的，要用你的密碼才能開。沒有連線 Google 時，也可以用這個方式在 iPhone 和 Mac 之間搬資料（AirDrop 傳過去再匯入）。</p>
+    <p class="small" style="margin-top:0">雲端之外的額外保險：匯出一份加密備份檔，存到你自己的地方。要用當時的密碼才能開啟。</p>
     <p class="small muted">上次備份：${S.lastBackup ? fmtDateY(S.lastBackup) : '從未'}</p>
     <div class="btns"><button class="btn primary" onclick="exportBackup()">匯出加密備份</button><label class="btn">匯入備份<input type="file" accept=".json,application/json" hidden onchange="importBackup(this.files[0]);this.value=''"></label></div></div>`;
   h += `<div class="sec">一般</div><div class="card"><form id="genForm" onsubmit="return false">
@@ -702,11 +693,11 @@ async function delItem(coll, id) {
   await persist(); closeSheet(); render();
 }
 
-/* ================= 備份、密碼、上鎖 ================= */
+/* ================= 備份、密碼 ================= */
 async function exportBackup() {
   S.lastBackup = today();
   const blob = await seal(S, KEY, SALT);
-  blob.exportedAt = new Date().toISOString();
+  blob.exportedAt = nowISO();
   const ok = await saveFile(`casemgr-backup-${today().replace(/-/g, '')}.json`, JSON.stringify(blob), 'application/json');
   if (ok) { await persist(); render(); toast('已匯出加密備份'); } else S.lastBackup = null;
 }
@@ -727,234 +718,233 @@ async function importBackup(file) {
   if (!pw) return;
   let data;
   try { data = await unseal(blob, await deriveKey(pw, unb64(blob.salt))); } catch { toast('密碼不正確'); return; }
-  if (!confirm(`這份備份有 ${data.clients.length} 位個案、${data.sessions.length} 筆晤談（最後更新 ${data.updatedAt ? new Date(data.updatedAt).toLocaleString('zh-TW') : '未知'}）。\n\n匯入後會「取代」這台裝置目前的全部資料（目前 ${S.clients.length} 位個案、${S.sessions.length} 筆晤談）。確定嗎？`)) return;
-  S = data; await persist(); go('today'); toast('已匯入，之後仍用這台裝置的密碼解鎖');
+  if (!confirm(`這份備份有 ${data.clients.length} 位個案、${data.sessions.length} 筆晤談。\n\n匯入後會「取代」雲端上目前的全部資料（目前 ${S.clients.length} 位個案、${S.sessions.length} 筆晤談），所有裝置都會跟著更新。確定嗎？`)) return;
+  for (const c of COLLS) data[c] = data[c] || [];
+  data.settings = { ...freshState().settings, ...(data.settings || {}) };
+  Object.keys(S).forEach(k => delete S[k]); Object.assign(S, data);
+  await persist(); go('today'); toast('已匯入');
 }
-async function changePass() {
-  openSheet('變更密碼', `<form id="sheetForm" onsubmit="return false"><label class="f"><span>新密碼（至少 8 個字元）</span><input type="password" name="p1" autocomplete="new-password"></label><label class="f"><span>再輸入一次</span><input type="password" name="p2" autocomplete="new-password"></label><p class="tiny muted">舊的備份檔仍需要用舊密碼開啟。</p></form>`,
+function changePass() {
+  openSheet('變更密碼', `<form id="sheetForm" onsubmit="return false"><label class="f"><span>新密碼（至少 8 個字元）</span><input type="password" name="p1" autocomplete="new-password"></label><label class="f"><span>再輸入一次</span><input type="password" name="p2" autocomplete="new-password"></label><p class="tiny muted">所有資料會用新密碼重新加密，其他裝置會自動上鎖，請用新密碼解鎖。舊的備份檔仍需要用舊密碼開啟。</p></form>`,
     `<button class="btn" data-close>取消</button><button class="btn primary" onclick="doChangePass()">變更</button>`);
 }
 async function doChangePass() {
   const d = formData();
   if (d.p1.length < 8) { toast('密碼至少 8 個字元'); return; }
   if (d.p1 !== d.p2) { toast('兩次輸入不一致'); return; }
-  SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(d.p1, SALT); PASS = d.p1;
-  await persist(); closeSheet(); toast('密碼已變更');
+  if (!navigator.onLine) { toast('變更密碼需要連上網路'); return; }
+  SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(d.p1, SALT);
+  await fb.F.setDoc(metaRef(), { salt: b64(SALT), check: await encRec({ ok: 'casemgr' }), updatedAt: nowISO() });
+  saved = new Map(); await persist(); closeSheet(); toast('密碼已變更');
 }
 async function wipeAll() {
-  const t = prompt('這會永久刪除這台裝置上的全部個案、晤談與設定，無法復原。\n如果確定，請輸入「刪除」：');
+  const t = prompt('這會永久刪除雲端上的全部個案、晤談與設定（所有裝置），無法復原。\n如果確定，請輸入「刪除」：');
   if (t !== '刪除') return;
-  await idb.del('vault'); S = null; KEY = null; closeSheet(); renderLock(false);
-}
-function lock() { S = null; KEY = null; SALT = null; PASS = null; closeSheet(); renderLock(true); }
-
-function renderLock(hasVault) {
-  $('#app').innerHTML = `<div class="lock"><div class="lock-card">
-    <div class="lock-mark">${ICONS.lock}</div>
-    <h1>個案管理</h1>
-    <p class="small muted">${hasVault ? '輸入密碼解鎖' : '第一次使用：設定一組密碼。<br>資料只會以加密形式存在這台裝置。'}</p>
-    <form id="lockForm">
-      <input type="password" id="pw" placeholder="密碼" autocomplete="${hasVault ? 'current-password' : 'new-password'}" required>
-      ${hasVault ? '' : '<input type="password" id="pw2" placeholder="再輸入一次" autocomplete="new-password" required>'}
-      <button class="btn primary block" id="lockBtn">${hasVault ? '解鎖' : '建立'}</button>
-      <div class="err" id="lockErr"></div>
-    </form>
-    ${hasVault ? '' : '<p class="tiny muted">至少 8 個字元。忘記密碼就無法還原資料，請另外妥善保存（例如存在 iCloud 鑰匙圈）。</p><div class="hr"></div><p class="small muted">已經在另一台裝置用過，並連線了 Google？</p><button class="btn block" onclick="restoreFromCloud()">從 Google 雲端還原資料</button>'}
-    <p class="small muted" id="lockNote"></p>
-  </div></div>`;
-  const pw = $('#pw'); setTimeout(() => pw.focus(), 50);
-  $('#lockForm').onsubmit = async e => {
-    e.preventDefault();
-    const btn = $('#lockBtn'), err = $('#lockErr'); err.textContent = '';
-    if (!hasVault) {
-      if (pw.value.length < 8) { err.textContent = '密碼至少 8 個字元'; return; }
-      if (pw.value !== $('#pw2').value) { err.textContent = '兩次輸入不一致'; return; }
-    }
-    btn.disabled = true; btn.textContent = hasVault ? '解鎖中…' : '建立中…';
-    try {
-      if (hasVault) {
-        const v = await idb.get('vault');
-        SALT = unb64(v.salt); KEY = await deriveKey(pw.value, SALT);
-        S = await unseal(v, KEY); PASS = pw.value;
-      } else {
-        SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(pw.value, SALT);
-        S = freshState(); PASS = pw.value; await persist();
-        if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
-      }
-      lastAct = Date.now(); go('today'); if (gToken()) sync();
-    } catch (ex) {
-      S = null; KEY = null; err.textContent = hasVault ? '密碼不正確' : '建立失敗：' + ex.message;
-      btn.disabled = false; btn.textContent = hasVault ? '解鎖' : '建立';
-    }
-  };
+  const { F, db } = fb;
+  stopLive();
+  const snap = await F.getDocs(F.collection(db, 'users', me().uid, 'records'));
+  for (let i = 0; i < snap.docs.length; i += 400) { const b = F.writeBatch(db); snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
+  await F.deleteDoc(metaRef());
+  S = null; KEY = null; closeSheet(); toast('已清除'); renderLock();
 }
 
-/* ================= Google 雲端同步 ================= */
+/* ================= 雲端（Firebase）：登入、加密資料庫、即時同步 ================= */
+const FB_VER = '13.5.1';
+const FB_CONFIG = { apiKey: 'AIzaSyC10Rv5_FftCYdPEAby7vbCi98lLnTxU4k', authDomain: 'casemgr-sync.firebaseapp.com', projectId: 'casemgr-sync', appId: '1:483751929660:web:e1df4bd7ac39fbaf112039' };
 const GCLIENT = '483751929660-phirg86din5q8c85kmfl822fo3trcbic.apps.googleusercontent.com';
-const GSCOPE = 'https://www.googleapis.com/auth/drive.appdata email';
-const GFILE = 'casemgr-vault.json';
 const COLLS = ['locations', 'filings', 'rules', 'clients', 'sessions'];
 const nowISO = () => new Date().toISOString();
-function tomb(...ids) { S.deleted = S.deleted || {}; const t = nowISO(); ids.forEach(id => { S.deleted[id] = t; }); }
-const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
-const gLinked = () => localStorage.getItem('glinked') === '1';
-function gToken() { try { const t = JSON.parse(localStorage.getItem('gtok') || 'null'); return t && t.exp > Date.now() + 60000 ? t.token : null; } catch { return null; } }
+function tomb() { /* 雲端版：刪除＝直接刪除那筆雲端紀錄 */ }
+let fb = null, unsubs = [], saved = new Map(), pending = false, snapChain = Promise.resolve(), lockNoteLater = '', hasOldVault = false;
+
+async function fbInit() {
+  if (fb) return fb;
+  const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
+  const [A, U, F] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(base + `firebase-${n}.js`)));
+  const app = A.initializeApp(FB_CONFIG);
+  const auth = U.initializeAuth(app, { persistence: [U.indexedDBLocalPersistence, U.browserLocalPersistence] });
+  let db;
+  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+  catch { db = F.getFirestore(app); }
+  fb = { app, auth, db, U, F };
+  return fb;
+}
+const me = () => fb && fb.auth.currentUser;
+const recRef = docId => fb.F.doc(fb.db, 'users', me().uid, 'records', docId);
+const metaRef = () => fb.F.doc(fb.db, 'users', me().uid, 'meta', 'vault');
+async function encRec(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, KEY, te.encode(JSON.stringify(obj)));
+  return { iv: b64(iv), ct: b64(ct) };
+}
+async function decRec(d) { return JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(d.iv) }, KEY, unb64(d.ct)))); }
+
+// Google 登入（跳轉方式，iPhone 主畫面 App 也能用）→ 交給 Firebase 保持登入
 function gAuth() {
   const st = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  localStorage.setItem('gstate', st); localStorage.setItem('gtried', String(Date.now()));
-  const p = new URLSearchParams({ client_id: GCLIENT, redirect_uri: redirectUri(), response_type: 'token', scope: GSCOPE, state: st, include_granted_scopes: 'true' });
-  const hint = localStorage.getItem('gemail'); if (hint) p.set('login_hint', hint);
+  localStorage.setItem('gstate', st);
+  const p = new URLSearchParams({ client_id: GCLIENT, redirect_uri: location.origin + location.pathname.replace(/index\.html$/, ''), response_type: 'token', scope: 'openid email profile', state: st, prompt: 'select_account' });
   location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
 }
-function gConnect() { gAuth(); }
-function gHandleRedirect() {
+function gTakeRedirect() {
   if (!/access_token=|error=/.test(location.hash)) return null;
   const h = new URLSearchParams(location.hash.slice(1));
   history.replaceState(null, '', location.pathname + location.search);
   const st = localStorage.getItem('gstate'); localStorage.removeItem('gstate');
-  if (!st || h.get('state') !== st) return '安全檢查未通過';
-  if (h.get('error')) return h.get('error') === 'access_denied' ? '你取消了授權' : h.get('error');
-  if (!(h.get('scope') || '').includes('drive.appdata')) return '沒有勾選 Google 雲端硬碟權限';
-  const token = h.get('access_token');
-  localStorage.setItem('gtok', JSON.stringify({ token, exp: Date.now() + Number(h.get('expires_in') || 3600) * 1000 }));
-  localStorage.setItem('glinked', '1');
-  fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + token } })
-    .then(r => r.ok ? r.json() : null).then(j => { if (j && j.email) { localStorage.setItem('gemail', j.email); updSyncUI(); } }).catch(() => {});
-  return 'ok';
+  if (!st || h.get('state') !== st) return { err: '安全檢查未通過，請再登入一次' };
+  if (h.get('error')) return { err: h.get('error') === 'access_denied' ? '你取消了登入' : h.get('error') };
+  return { token: h.get('access_token') };
 }
-async function gFetch(url, opt = {}) {
-  const t = gToken();
-  if (!t) throw Object.assign(new Error('需要重新連線 Google'), { auth: true });
-  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + t } });
-  if (r.status === 401) { localStorage.removeItem('gtok'); throw Object.assign(new Error('Google 授權已過期'), { auth: true }); }
-  if (!r.ok) throw new Error(`Google 回應 ${r.status}：${(await r.text()).slice(0, 160)}`);
-  return r;
-}
-async function gFind() {
-  const q = encodeURIComponent(`name='${GFILE}'`);
-  const j = await (await gFetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,modifiedTime)&orderBy=modifiedTime desc`)).json();
-  return j.files[0] || null;
-}
-async function gDownload(id) { return (await gFetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`)).json(); }
-async function gUpload(id, blob) {
-  const body = JSON.stringify(blob);
-  if (id) { await gFetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }); return id; }
-  const bd = 'cm' + uid();
-  const multi = `--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: GFILE, parents: ['appDataFolder'] })}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${bd}--`;
-  return (await (await gFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body: multi })).json()).id;
-}
-async function gDelete(id) { await gFetch(`https://www.googleapis.com/drive/v3/files/${id}`, { method: 'DELETE' }); }
 
-// 以「每筆紀錄的更新時間」合併兩份資料；刪除用墓碑標記，避免被另一台裝置加回來
-function mergeState(a, b) {
-  const ts = r => r.updatedAt || r.createdAt || '';
-  const out = { ...a }; let fromRemote = false, localNewer = false;
-  const ad = a.deleted || {}, bd = b.deleted || {}, del = { ...ad };
-  for (const [k, v] of Object.entries(bd)) if (!del[k] || v > del[k]) del[k] = v;
-  for (const [k, v] of Object.entries(ad)) if (!bd[k] || v > bd[k]) localNewer = true;
-  out.deleted = del;
-  for (const c of COLLS) {
-    const m = new Map((a[c] || []).map(r => [r.id, r]));
-    const bIds = new Set();
-    for (const r of b[c] || []) {
-      bIds.add(r.id); const o = m.get(r.id);
-      if (!o || ts(r) > ts(o)) { m.set(r.id, r); fromRemote = true; } else if (ts(o) > ts(r)) localNewer = true;
+function currentMap() {
+  const m = new Map();
+  for (const c of COLLS) for (const r of S[c] || []) m.set(c + '~' + r.id, JSON.stringify(r));
+  m.set('meta~settings', JSON.stringify({ settings: S.settings, lastBackup: S.lastBackup || null, version: S.version || 1 }));
+  return m;
+}
+// 只把「有變動的紀錄」加密後寫到雲端；沒網路時先存在裝置，連線後自動上傳
+async function persist() {
+  const cur = currentMap(), ops = [];
+  for (const [k, j] of cur) if (saved.get(k) !== j) ops.push([k, j]);
+  for (const k of saved.keys()) if (!cur.has(k)) ops.push([k, null]);
+  if (!ops.length) return;
+  for (const [k, j] of ops) { if (j === null) saved.delete(k); else saved.set(k, j); }
+  const { F, db } = fb, commits = [];
+  pending = true; updSyncUI();
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = F.writeBatch(db);
+    for (const [k, j] of ops.slice(i, i + 400)) {
+      if (j === null) batch.delete(recRef(k));
+      else batch.set(recRef(k), { c: k.split('~')[0], ...(await encRec(JSON.parse(j))), at: F.serverTimestamp() });
     }
-    if ((a[c] || []).some(r => !bIds.has(r.id))) localNewer = true;
-    if ((a[c] || []).some(r => del[r.id] && del[r.id] >= ts(r))) fromRemote = true;
-    out[c] = [...m.values()].filter(r => !(del[r.id] && del[r.id] >= ts(r)));
+    commits.push(batch.commit());
   }
-  if ((b.settingsAt || '') > (a.settingsAt || '')) { out.settings = b.settings; out.settingsAt = b.settingsAt; fromRemote = true; }
-  else if ((a.settingsAt || '') > (b.settingsAt || '')) localNewer = true;
-  out.lastBackup = [a.lastBackup, b.lastBackup].filter(Boolean).sort().pop() || null;
-  return { state: out, fromRemote, localNewer };
+  // commit 在雲端確認收到後才完成（沒網路時會等到連線）
+  Promise.all(commits).then(() => { pending = false; updSyncUI(); }).catch(e => { console.error(e); toast('雲端寫入失敗：' + e.message); });
 }
-async function openRemote(blob) {
-  try { return await unseal(blob, blob.salt === b64(SALT) ? KEY : await deriveKey(PASS, unb64(blob.salt))); } catch { /* 密碼不同 */ }
-  const pw = await askPass('雲端資料的密碼不同', 'Google 雲端上的資料是用另一組密碼加密的（可能在另一台裝置改過密碼）。請輸入那組密碼；合併後，雲端會改用這台裝置的密碼。');
-  if (!pw) return null;
-  try { const d = await unseal(blob, await deriveKey(pw, unb64(blob.salt))); d.__pw = true; return d; } catch { toast('密碼不正確'); return null; }
+function emptyState() { const s = freshState(); for (const c of COLLS) s[c] = []; return s; }
+function stopLive() { unsubs.forEach(u => { try { u(); } catch { /* */ } }); unsubs = []; }
+function startLive() {
+  stopLive();
+  S = emptyState(); saved = new Map(); snapChain = Promise.resolve();
+  let first; const firstLoad = new Promise(r => { first = r; });
+  const { F, db } = fb;
+  unsubs.push(F.onSnapshot(F.collection(db, 'users', me().uid, 'records'), { includeMetadataChanges: true }, snap => {
+    pending = snap.metadata.hasPendingWrites;
+    const changes = snap.docChanges({ includeMetadataChanges: true }), initial = !!first;
+    snapChain = snapChain.then(() => applyChanges(changes, initial)).then(() => { if (first) { first(); first = null; } updSyncUI(); }).catch(e => console.error(e));
+  }, e => { console.error(e); toast('雲端連線錯誤：' + e.message); if (first) { first(); first = null; } }));
+  unsubs.push(F.onSnapshot(metaRef(), s => {
+    const d = s.data();
+    if (S && KEY && (!d || d.salt !== b64(SALT))) { lockNoteLater = d ? '密碼已在另一台裝置變更，請用新密碼解鎖。' : '雲端資料已被清除。'; lock(); }
+  }, () => {}));
+  return firstLoad;
 }
-
-let syncing = false, syncAgain = false, lastSyncAt = 0, dirty = false;
-let syncState = { status: 'idle', err: '' };
-function syncBtnHtml() {
-  if (!gLinked() || !S) return '';
-  const st = !gToken() ? 'auth' : syncState.status;
-  const t = { idle: '☁︎ 同步', busy: '同步中…', ok: '☁︎ 已同步', auth: '☁︎ 需連線', err: '⚠︎ 未同步' }[st] || '☁︎';
-  return `<button class="btn sm" id="syncBtn" onclick="sync(true)">${t}</button>`;
+async function applyChanges(changes, initial) {
+  let changed = false;
+  for (const ch of changes) {
+    if (!S) return;
+    const k = ch.doc.id, i = k.indexOf('~'), c = k.slice(0, i), id = k.slice(i + 1);
+    if (ch.type === 'removed') {
+      if (!saved.has(k)) continue;
+      saved.delete(k); if (S[c]) S[c] = S[c].filter(r => r.id !== id); changed = true; continue;
+    }
+    if (ch.doc.metadata.hasPendingWrites && !initial) continue;
+    let obj; try { obj = await decRec(ch.doc.data()); } catch { continue; }
+    if (!S) return;
+    const j = JSON.stringify(obj);
+    if (saved.get(k) === j) continue;
+    saved.set(k, j); changed = true;
+    if (c === 'meta') { S.settings = { ...S.settings, ...(obj.settings || {}) }; S.lastBackup = obj.lastBackup || null; S.version = obj.version || 1; }
+    else if (S[c]) { const x = S[c].findIndex(r => r.id === id); if (x >= 0) S[c][x] = obj; else S[c].push(obj); }
+  }
+  if (changed && !initial && S) render();
 }
+function syncText() { return !navigator.onLine ? '離線中' : pending ? '同步中…' : '☁︎ 已同步'; }
+function syncBtnHtml() { return S ? `<span class="badge b-mut" id="syncBtn" style="padding:6px 10px">${syncText()}</span>` : ''; }
 function syncStatusHtml() {
-  const last = Number(localStorage.getItem('glastsync') || 0);
-  const st = !gToken() ? '需要重新連線（授權約一小時到期，下次開啟 App 會自動處理）' : ({ busy: '同步中…', err: '上次同步失敗：' + esc(syncState.err || ''), ok: '正常', idle: '待同步' }[syncState.status] || '');
-  return `帳號：${esc(localStorage.getItem('gemail') || '（已連線）')}<br>上次同步：${last ? new Date(last).toLocaleString('zh-TW') : '尚未'}<br>狀態：${st}`;
+  const u = me();
+  const st = !navigator.onLine ? '離線中：變更先存在這台裝置，連上網路後自動上傳' : pending ? '正在上傳變更…' : '已同步，所有裝置都是最新資料';
+  return `帳號：${esc(u ? u.email : '')}<br>狀態：${st}`;
 }
-function updSyncUI() {
-  const b = $('#syncBtn'); if (b) b.outerHTML = syncBtnHtml();
-  const s = $('#syncStatus'); if (s) s.innerHTML = syncStatusHtml();
+function updSyncUI() { const b = $('#syncBtn'); if (b) b.textContent = syncText(); const s = $('#syncStatus'); if (s) s.innerHTML = syncStatusHtml(); }
+addEventListener('online', updSyncUI); addEventListener('offline', updSyncUI);
+async function signOutAll() {
+  if (!confirm('登出 Google？這台裝置上的快取會一併清除，雲端資料不受影響。')) return;
+  stopLive(); S = null; KEY = null;
+  await fb.U.signOut(fb.auth);
+  try { await fb.F.terminate(fb.db); await fb.F.clearIndexedDbPersistence(fb.db); } catch { /* */ }
+  location.reload();
 }
-function scheduleSync() { if (!gLinked() || !gToken()) return; clearTimeout(scheduleSync.t); scheduleSync.t = setTimeout(() => sync(), 2500); }
-async function sync(manual) {
-  if (!S || !gLinked()) return;
-  if (!gToken()) { syncState = { status: 'auth' }; updSyncUI(); if (manual) gAuth(); return; }
-  if (syncing) { syncAgain = true; return; }
-  syncing = true; syncState = { status: 'busy' }; updSyncUI();
-  const wasDirty = dirty; dirty = false;
-  try {
-    const f = await gFind();
-    let fromRemote = false, localNewer = !f;
-    if (f) {
-      const data = await openRemote(await gDownload(f.id));
-      if (!data) throw new Error('已取消');
-      if (!S || !KEY) throw new Error('已上鎖');
-      const r = mergeState(S, data);
-      S = r.state; fromRemote = r.fromRemote; localNewer = r.localNewer || data.__pw;
-      if (fromRemote) await idb.set('vault', await seal(S, KEY, SALT));
-    }
-    if (!S || !KEY) throw new Error('已上鎖');
-    if (localNewer || wasDirty || dirty) await gUpload(f && f.id, await seal(S, KEY, SALT));
-    lastSyncAt = Date.now(); localStorage.setItem('glastsync', String(lastSyncAt));
-    syncState = { status: 'ok' };
-    if (fromRemote && S) { render(); toast('已從雲端更新資料'); } else if (manual) toast('已同步');
-  } catch (e) {
-    dirty = dirty || wasDirty;
-    syncState = { status: e.auth ? 'auth' : 'err', err: e.message };
-    if (manual && !e.auth) toast('同步失敗：' + e.message);
-  }
-  syncing = false; updSyncUI();
-  if (syncAgain) { syncAgain = false; sync(); }
+
+/* ================= 上鎖畫面 ================= */
+function lockShell(inner) {
+  $('#app').innerHTML = `<div class="lock"><div class="lock-card"><div class="lock-mark">${ICONS.lock}</div><h1>個案管理</h1>${inner}<p class="small muted" id="lockNote">${esc(lockNoteLater)}</p></div></div>`;
+  lockNoteLater = '';
 }
-function gUnlink() {
-  if (!confirm('取消連線 Google？雲端上的加密資料會保留，這台裝置之後不再同步。')) return;
-  ['glinked', 'gtok', 'gemail', 'glastsync'].forEach(k => localStorage.removeItem(k));
-  syncState = { status: 'idle' }; render(); toast('已取消連線');
+function lock() { stopLive(); S = null; KEY = null; SALT = null; closeSheet(); renderLock(); }
+function renderLogin() {
+  lockShell(`<p class="small muted">用 Google 帳號登入。<br>任何裝置登入後，都會看到同一份最新資料。</p>
+    <button class="btn primary block" onclick="gAuth()" style="margin-top:18px">用 Google 帳號登入</button>
+    <p class="tiny muted">只有你的帳號能存取資料。Google 可能顯示「這個應用程式未經 Google 驗證」，點「繼續」即可，這是你自己建立的應用程式。</p>`);
 }
-async function gWipeCloud() {
-  if (!confirm('刪除 Google 雲端上的加密資料，並取消這台裝置的連線？\n這台裝置的資料不受影響。另一台裝置若仍連線，下次同步時會重新上傳它的資料。')) return;
-  try { const f = await gFind(); if (f) await gDelete(f.id); } catch (e) { toast('刪除失敗：' + e.message); return; }
-  ['glinked', 'gtok', 'gemail', 'glastsync'].forEach(k => localStorage.removeItem(k));
-  syncState = { status: 'idle' }; render(); toast('已刪除雲端資料');
-}
-async function restoreFromCloud() {
-  if (!gToken()) { localStorage.setItem('grestore', '1'); gAuth(); return; }
-  const note = $('#lockNote'); if (note) note.textContent = '正在讀取雲端資料…';
-  let f, blob;
-  try { f = await gFind(); if (f) blob = await gDownload(f.id); } catch (e) { if (note) note.textContent = '讀取失敗：' + e.message; return; }
-  if (!f) { if (note) note.textContent = '雲端還沒有資料。請先在原本的裝置連線 Google 並同步一次。'; return; }
-  $('#app').innerHTML = `<div class="lock"><div class="lock-card"><div class="lock-mark">${ICONS.lock}</div><h1>從雲端還原</h1>
-    <p class="small muted">找到雲端資料（最後更新 ${new Date(f.modifiedTime).toLocaleString('zh-TW')}）。<br>請輸入你在原本裝置設定的密碼。</p>
-    <form id="lockForm"><input type="password" id="pw" placeholder="密碼" autocomplete="current-password" required><button class="btn primary block" id="lockBtn">還原並解鎖</button><div class="err" id="lockErr"></div></form>
-    <button class="btn ghost" onclick="renderLock(false)">返回</button></div></div>`;
+async function renderLock() {
+  stopLive(); S = null; KEY = null; SALT = null;
+  if (!me()) return renderLogin();
+  lockShell('<p class="small muted">讀取中…</p>');
+  let meta;
+  try { const s = await fb.F.getDoc(metaRef()); meta = s.exists() ? s.data() : null; }
+  catch (e) { lockShell(`<p class="small">無法讀取雲端資料：${esc(e.message)}</p><button class="btn block" onclick="renderLock()">重試</button>`); return; }
+  const email = esc(me().email || '');
+  lockShell(`<p class="small muted">${meta ? '輸入密碼解鎖' : '第一次使用：設定一組資料密碼。<br>所有資料會先用這組密碼加密才存到雲端。'}</p>
+    <form id="lockForm">
+      <input type="email" autocomplete="username" value="${email}" hidden>
+      <input type="password" id="pw" placeholder="密碼" autocomplete="${meta ? 'current-password' : 'new-password'}" required>
+      ${meta ? '' : '<input type="password" id="pw2" placeholder="再輸入一次" autocomplete="new-password" required>'}
+      <button class="btn primary block" id="lockBtn">${meta ? '解鎖' : '建立'}</button>
+      <div class="err" id="lockErr"></div>
+    </form>
+    ${meta ? '' : '<p class="tiny muted">至少 8 個字元。忘記密碼就無法還原資料，請存進 iCloud 鑰匙圈。之後每台裝置都用這組密碼。</p>'}
+    <p class="tiny muted">${email} · <a href="#" onclick="signOutAll();return false">切換帳號</a></p>`);
+  const pw = $('#pw'); setTimeout(() => pw.focus(), 50);
   $('#lockForm').onsubmit = async e => {
-    e.preventDefault(); const pw = $('#pw').value, btn = $('#lockBtn'); btn.disabled = true; btn.textContent = '還原中…';
+    e.preventDefault();
+    const btn = $('#lockBtn'), err = $('#lockErr'); err.textContent = '';
+    if (!meta) {
+      if (pw.value.length < 8) { err.textContent = '密碼至少 8 個字元'; return; }
+      if (pw.value !== $('#pw2').value) { err.textContent = '兩次輸入不一致'; return; }
+    }
+    btn.disabled = true; btn.textContent = meta ? '解鎖中…' : '建立中…';
     try {
-      SALT = unb64(blob.salt); KEY = await deriveKey(pw, SALT); S = await unseal(blob, KEY); PASS = pw;
-      await idb.set('vault', await seal(S, KEY, SALT));
-      if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
-      localStorage.setItem('glinked', '1'); lastSyncAt = Date.now(); localStorage.setItem('glastsync', String(lastSyncAt)); syncState = { status: 'ok' };
-      lastAct = Date.now(); go('today'); toast('已從雲端還原');
-    } catch { S = null; KEY = null; $('#lockErr').textContent = '密碼不正確'; btn.disabled = false; btn.textContent = '還原並解鎖'; }
+      if (meta) {
+        SALT = unb64(meta.salt); KEY = await deriveKey(pw.value, SALT);
+        await decRec(meta.check);
+        await startLive();
+      } else {
+        SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(pw.value, SALT);
+        await fb.F.setDoc(metaRef(), { salt: b64(SALT), check: await encRec({ ok: 'casemgr' }), createdAt: nowISO() });
+        await startLive();
+        if (!S.locations.length) { const f = freshState(); S.locations = f.locations; S.rules = f.rules; }
+        await persist();
+      }
+      lastAct = Date.now(); go('today');
+    } catch (ex) {
+      stopLive(); S = null; KEY = null;
+      err.textContent = meta ? '密碼不正確' : '建立失敗：' + ex.message;
+      btn.disabled = false; btn.textContent = meta ? '解鎖' : '建立';
+    }
   };
+}
+// 舊版（只存在裝置上）的資料搬到雲端
+async function migrateOld() {
+  const blob = await idb.get('vault'); if (!blob) { hasOldVault = false; render(); return; }
+  const pw = await askPass('匯入舊版資料', '這台裝置上有舊版（只存在本機）的資料。請輸入舊版使用的密碼，資料會合併到雲端。');
+  if (!pw) return;
+  let data;
+  try { data = await unseal(blob, await deriveKey(pw, unb64(blob.salt))); } catch { toast('密碼不正確'); return; }
+  let n = 0;
+  for (const c of COLLS) for (const r of data[c] || []) if (!S[c].some(x => x.id === r.id)) { S[c].push(r); n++; }
+  await persist(); await idb.del('vault'); hasOldVault = false; render(); toast(`已匯入 ${n} 筆舊資料`);
 }
 
 /* ================= 示範資料 ================= */
@@ -996,7 +986,7 @@ const idleTooLong = () => S && Date.now() - lastAct > S.settings.autoLockMin * 6
 setInterval(() => { if (idleTooLong()) lock(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') document.body.classList.add('veil');
-  else { document.body.classList.remove('veil'); if (idleTooLong()) lock(); else if (S && Date.now() - lastSyncAt > 30000) sync(); }
+  else { document.body.classList.remove('veil'); if (idleTooLong()) lock(); }
 });
 addEventListener('pagehide', () => document.body.classList.add('veil'));
 addEventListener('pageshow', () => document.body.classList.remove('veil'));
@@ -1005,18 +995,17 @@ addEventListener('pageshow', () => document.body.classList.remove('veil'));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 (async function boot() {
   if (!window.crypto || !crypto.subtle) { $('#app').innerHTML = '<div class="lock"><p>需要用 https 網址開啟，才能使用加密功能。</p></div>'; return; }
-  const g = gHandleRedirect();
-  try {
-    const hasVault = !!(await idb.get('vault'));
-    if (g === 'ok' && !hasVault && localStorage.getItem('grestore')) { localStorage.removeItem('grestore'); renderLock(false); restoreFromCloud(); return; }
-    if (hasVault && !g && gLinked() && !gToken() && navigator.onLine && Date.now() - Number(localStorage.getItem('gtried') || 0) > 120000) {
-      $('#app').innerHTML = '<div class="lock"><p class="muted">正在連線 Google 以取得最新資料…</p></div>'; gAuth(); return;
-    }
-    renderLock(hasVault);
-    if (g === 'ok') $('#lockNote').textContent = hasVault ? '已連線 Google，解鎖後會自動同步。' : '已連線 Google。';
-    else if (g) $('#lockNote').textContent = `Google 連線未完成（${g}），可以先離線使用。`;
-  }
-  catch (e) { $('#app').innerHTML = `<div class="lock"><p>無法存取本機儲存空間：${esc(e.message)}<br>（請不要用私密瀏覽模式）</p></div>`; }
+  $('#app').innerHTML = '<div class="lock"><p class="muted">載入中…</p></div>';
+  const g = gTakeRedirect();
+  try { await fbInit(); }
+  catch (e) { $('#app').innerHTML = `<div class="lock"><div class="lock-card"><p>無法載入雲端元件，請確認網路後重新開啟。</p><p class="tiny muted">${esc(e.message)}</p><button class="btn" onclick="location.reload()">重新載入</button></div></div>`; return; }
+  try { hasOldVault = !!(await idb.get('vault')); } catch { /* */ }
+  if (g && g.token) {
+    try { await fb.U.signInWithCredential(fb.auth, fb.U.GoogleAuthProvider.credential(null, g.token)); }
+    catch (e) { lockNoteLater = '登入失敗：' + e.message; }
+  } else if (g && g.err) lockNoteLater = g.err;
+  await fb.auth.authStateReady();
+  renderLock();
 })();
 </script>
 </body>
