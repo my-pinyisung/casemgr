@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="個案管理">
+<meta name="theme-color" content="#f5f2ec">
+<meta name="robots" content="noindex,nofollow">
+<title>個案管理</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<style>
+:root{
+  --bg:#f5f2ec;--card:#fff;--ink:#26241f;--muted:#857e72;--line:#e6e0d5;
+  --accent:#3d6b5c;--accent-soft:#e3ede8;
+  --danger:#b2472b;--danger-soft:#fbeae4;--warn:#8a5d0c;--warn-soft:#fbf1dc;
+  --own:#5452a0;--own-soft:#ebeaf7;--ref:#3d6b5c;--ref-soft:#e3ede8;
+  --radius:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;-webkit-text-size-adjust:100%}
+button{cursor:pointer}
+.top{position:sticky;top:0;z-index:5;background:rgba(245,242,236,.94);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);padding:calc(env(safe-area-inset-top) + 10px) 18px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line)}
+.top h1{font-size:20px;margin:0;font-weight:700}
+.top .sub{font-size:12px;color:var(--muted)}
+main{padding:14px 14px calc(96px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;background:rgba(255,255,255,.96);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px 4px calc(6px + env(safe-area-inset-bottom));z-index:6}
+nav.tabs .in{display:flex;width:100%;max-width:520px;justify-content:space-around;align-items:center}
+nav.tabs button{flex:1;background:none;border:0;color:var(--muted);font:inherit;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:1px;padding:4px 0}
+nav.tabs button.on{color:var(--accent);font-weight:600}
+nav.tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav.tabs .plus span.c{width:46px;height:46px;border-radius:50%;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px rgba(61,107,92,.35)}
+nav.tabs .plus svg{stroke:#fff;width:26px;height:26px}
+.card{background:var(--card);border-radius:var(--radius);padding:14px 16px;margin-bottom:12px;border:1px solid var(--line)}
+.sec{font-size:13px;color:var(--muted);margin:20px 4px 8px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.sec:first-child{margin-top:4px}
+.muted{color:var(--muted)} .tiny{font-size:12px} .small{font-size:13px}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1;min-width:0}
+.right{text-align:right}
+.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.list{padding:2px 16px}
+.item{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line);width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;font:inherit;color:inherit}
+.item:first-child{border-top:0}
+.item .t{font-weight:600}
+.time{font-variant-numeric:tabular-nums;font-weight:700;min-width:48px}
+.badge{display:inline-block;font-size:11px;line-height:1.6;padding:1px 8px;border-radius:99px;font-weight:600;white-space:nowrap;vertical-align:middle}
+.b-ref{background:var(--ref-soft);color:var(--ref)} .b-own{background:var(--own-soft);color:var(--own)}
+.b-mut{background:#efebe4;color:var(--muted)} .b-danger{background:var(--danger-soft);color:var(--danger)} .b-warn{background:var(--warn-soft);color:var(--warn)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--danger);display:inline-block}
+.alert{display:flex;gap:10px;align-items:flex-start;padding:11px 14px;border-radius:12px;margin-bottom:8px;font-size:14px;border:0;width:100%;text-align:left;font-family:inherit}
+.alert.danger{background:var(--danger-soft);color:var(--danger)}
+.alert.warn{background:var(--warn-soft);color:var(--warn)}
+.alert.info{background:#ece8e0;color:#4d4840}
+.alert b{font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.stat .n{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .l{font-size:12px;color:var(--muted)}
+input,select,textarea{font:inherit;font-size:16px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);-webkit-appearance:none;appearance:none}
+select{background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 18px) 55%,calc(100% - 13px) 55%;background-size:5px 5px;background-repeat:no-repeat;padding-right:30px}
+input[type=checkbox]{width:auto;-webkit-appearance:auto;appearance:auto}
+textarea{min-height:96px;resize:vertical;line-height:1.55}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+label.f{display:block;margin-bottom:12px}
+label.f>span,.flabel{display:block;font-size:13px;color:var(--muted);margin-bottom:4px;font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.seg{display:flex;background:#ebe6dd;border-radius:10px;padding:3px;gap:3px;margin-bottom:12px}
+.seg label{flex:1;text-align:center;margin:0}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg span{display:block;padding:8px 4px;border-radius:8px;font-size:14px;color:var(--muted)}
+.seg input:checked+span{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.checks{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.checks label{display:flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:14px}
+.btn{font:inherit;font-size:15px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 16px;border-radius:10px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--danger)}
+.btn.block{width:100%}
+.btn.sm{padding:6px 12px;font-size:13px;border-radius:8px}
+.btn.ghost{background:none;border-color:transparent;color:var(--accent)}
+.btn:disabled{opacity:.5}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.preview{background:var(--accent-soft);color:var(--accent);border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+.preview.zero{background:#efebe4;color:var(--muted)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-bottom:10px}
+.chips button{flex:none;border:1px solid var(--line);background:#fff;border-radius:99px;padding:5px 12px;font:inherit;font-size:13px;color:var(--muted)}
+.chips button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.empty{text-align:center;color:var(--muted);padding:26px 10px;font-size:14px}
+.kv{display:grid;grid-template-columns:88px 1fr;gap:6px 10px;font-size:14px}
+.kv dt{color:var(--muted)} .kv dd{margin:0}
+.note{white-space:pre-wrap;font-size:14px;margin-top:6px;color:#3e3b35}
+.note-h{font-size:12px;color:var(--muted);font-weight:600;margin-top:8px}
+details.sess{border-top:1px solid var(--line);padding:10px 0}
+details.sess:first-child{border-top:0}
+details.sess summary{list-style:none;display:flex;align-items:center;gap:10px;cursor:pointer}
+details.sess summary::-webkit-details-marker{display:none}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:8px 6px;border-top:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+thead th{border-top:0;color:var(--muted);font-size:12px;font-weight:600}
+tfoot td{font-weight:700;border-top:2px solid var(--line)}
+.big{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.sheet-wrap{position:fixed;inset:0;z-index:20}
+.sheet-wrap[hidden]{display:none}
+.sheet-bg{position:absolute;inset:0;background:rgba(30,28,24,.38)}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:94vh;max-height:94dvh;background:var(--bg);border-radius:18px 18px 0 0;display:flex;flex-direction:column;max-width:640px;margin:0 auto;box-shadow:0 -8px 30px rgba(0,0,0,.12)}
+@media(min-width:700px){.sheet{bottom:auto;top:5vh;border-radius:18px;max-height:90vh}}
+.sheet>header{display:flex;justify-content:space-between;align-items:center;padding:12px 12px 12px 18px;border-bottom:1px solid var(--line)}
+.sheet>header h2{font-size:17px;margin:0}
+.sheet>.body{overflow:auto;padding:16px 16px 8px;-webkit-overflow-scrolling:touch;flex:1}
+.sheet>footer{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);display:flex;gap:8px}
+.sheet>footer .btn{flex:1}
+.lock{min-height:100vh;min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px}
+.lock-card{width:100%;max-width:360px;text-align:center}
+.lock-card h1{font-size:24px;margin:12px 0 6px}
+.lock-card form{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+.lock-mark{width:64px;height:64px;border-radius:18px;background:var(--accent);margin:0 auto;display:flex;align-items:center;justify-content:center}
+.lock-mark svg{width:34px;height:34px;stroke:#fff;fill:none;stroke-width:1.8}
+.err{color:var(--danger);font-size:14px;min-height:20px}
+.toast{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:99px;font-size:14px;z-index:40;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1}
+body.veil main,body.veil .sheet{filter:blur(18px)}
+.hr{height:1px;background:var(--line);margin:12px 0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="sheetWrap" class="sheet-wrap" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <header><h2 id="sheetTitle"></h2><button class="btn ghost sm" data-close>關閉</button></header>
+    <div class="body" id="sheetBody"></div>
+    <footer id="sheetFoot"></footer>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script>
+'use strict';
+/* ================= 基本工具 ================= */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const today = () => ymd(new Date());
+const addDays = (s, n) => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00') - new Date(a + 'T00:00')) / 86400000);
+const WK = ['日', '一', '二', '三', '四', '五', '六'];
+const fmtDate = s => { if (!s) return ''; const d = new Date(s + 'T00:00'); return `${d.getMonth() + 1}/${d.getDate()}（${WK[d.getDay()]}）`; };
+const fmtDateY = s => s ? s.replace(/-/g, '/') + `（${WK[new Date(s + 'T00:00').getDay()]}）` : '';
+const money = n => 'NT$' + Math.round(n || 0).toLocaleString('en-US');
+const num = n => Math.round(n || 0).toLocaleString('en-US');
+const sum = (arr, k) => arr.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+const byDT = (a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''));
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1800); }
+
+const SRC = { referral: '派案', own: '自帶' };
+const STATUS = ['初談', '進行中', '暫停', '結案', '轉出'];
+const ACTIVE = ['初談', '進行中'];
+const ATT = ['已預約', '完成', '取消', '爽約'];
+const MODES = ['個別', '伴侶', '家族', '通訊'];
+const RISKS = ['自傷／自殺', '受暴／保護議題', '他傷風險', '未成年'];
+
+/* ================= 儲存（IndexedDB）與加密 ================= */
+const idb = {
+  db: null,
+  async open() {
+    if (this.db) return this.db;
+    this.db = await new Promise((res, rej) => {
+      const r = indexedDB.open('casemgr', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this.db;
+  },
+  async get(k) { const db = await this.open(); return new Promise((res, rej) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async set(k, v) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+  async del(k) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').delete(k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+};
+const te = new TextEncoder(), td = new TextDecoder();
+function b64(buf) { const a = new Uint8Array(buf); let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); }
+function unb64(s) { const bin = atob(s); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+async function deriveKey(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(obj, key, salt) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(JSON.stringify(obj)));
+  return { app: 'casemgr', v: 1, salt: b64(salt), iv: b64(iv), ct: b64(ct) };
+}
+async function unseal(blob, key) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.ct));
+  return JSON.parse(td.decode(pt));
+}
+
+let S = null, KEY = null, SALT = null;
+let route = { view: 'today' };
+const ui = { clientFilter: 'active', clientQuery: '', repMode: 'month', repMonth: today().slice(0, 7), repYear: today().slice(0, 4) };
+
+async function persist() {
+  S.updatedAt = new Date().toISOString();
+  await idb.set('vault', await seal(S, KEY, SALT));
+}
+
+function freshState() {
+  return {
+    version: 1, createdAt: new Date().toISOString(), lastBackup: null,
+    settings: { autoLockMin: 5, defaultFee: 2000, staleWeeks: 4, filingWarnDays: 30 },
+    locations: [
+      { id: uid(), name: '擁抱雙和心理諮商所', short: '雙和', address: '新北市永和區中和路343號12樓', isHome: true },
+      { id: uid(), name: '擁抱心理諮商所博愛館', short: '博愛', address: '', isHome: false },
+    ],
+    filings: [],
+    rules: [
+      { id: uid(), source: 'referral', rate: 0.6, effective: '2000-01-01', locationId: '' },
+      { id: uid(), source: 'own', rate: 0.7, effective: '2000-01-01', locationId: '' },
+    ],
+    clients: [], sessions: [],
+  };
+}
+
+/* ================= 商業邏輯 ================= */
+const loc = id => S.locations.find(l => l.id === id);
+const locName = id => { const l = loc(id); return l ? (l.short || l.name) : '（已刪除地點）'; };
+const client = id => S.clients.find(c => c.id === id);
+const srcBadge = s => `<span class="badge ${s === 'own' ? 'b-own' : 'b-ref'}">${SRC[s] || s}</span>`;
+const attBadge = a => a === '完成' ? '' : `<span class="badge ${a === '爽約' ? 'b-danger' : a === '已預約' ? 'b-warn' : 'b-mut'}">${a}</span>`;
+
+function rateFor(source, locationId, date) {
+  const c = S.rules.filter(r => r.source === source && r.effective <= date && (!r.locationId || r.locationId === locationId));
+  c.sort((a, b) => (b.locationId ? 1 : 0) - (a.locationId ? 1 : 0) || b.effective.localeCompare(a.effective));
+  return c.length ? c[0].rate : 0;
+}
+function filingFor(locationId, date) {
+  const l = loc(locationId);
+  if (!l || l.isHome) return { home: true };
+  return S.filings.find(f => f.locationId === locationId && f.start <= date && f.end >= date) || null;
+}
+function clientSessions(cid) { return S.sessions.filter(s => s.clientId === cid).sort(byDT); }
+function sessionNumbers(cid) {
+  const m = {}; let n = 0;
+  for (const s of clientSessions(cid)) if (s.attendance === '完成') m[s.id] = ++n;
+  return m;
+}
+function clientStat(c) {
+  const ss = clientSessions(c.id), t = today();
+  const done = ss.filter(s => s.attendance === '完成');
+  const past = ss.filter(s => s.date <= t);
+  const next = ss.find(s => s.date >= t && s.attendance !== '取消');
+  return { count: done.length, last: past.length ? past[past.length - 1].date : null, next: next ? next.date : null };
+}
+function computeAlerts() {
+  const t = today(), out = [];
+  for (const l of S.locations.filter(l => !l.isHome)) {
+    const up = S.sessions.filter(s => s.locationId === l.id && s.date >= t && s.date <= addDays(t, 60) && s.attendance !== '取消').sort(byDT);
+    const missing = up.filter(s => !filingFor(l.id, s.date));
+    if (missing.length) out.push({ lv: 'danger', html: `<b>${esc(l.short || l.name)}</b>：${missing.length} 場晤談沒有有效的支援報備（最早 ${fmtDate(missing[0].date)}）`, act: `go('settings')` });
+    const past = S.sessions.filter(s => s.locationId === l.id && s.date < t && s.date >= addDays(t, -90) && s.attendance === '完成' && !filingFor(l.id, s.date));
+    if (past.length) out.push({ lv: 'danger', html: `<b>${esc(l.short || l.name)}</b>：近 90 天有 ${past.length} 場已完成晤談不在報備期間內，請核對`, act: `go('settings')` });
+    for (const f of S.filings.filter(f => f.locationId === l.id && f.start <= t && f.end >= t)) {
+      const d = daysBetween(t, f.end);
+      const continued = S.filings.some(g => g !== f && g.locationId === l.id && g.start <= addDays(f.end, 1) && g.end > f.end);
+      if (d <= S.settings.filingWarnDays && !continued) out.push({ lv: 'warn', html: `<b>${esc(l.short || l.name)}</b> 支援報備將於 ${fmtDate(f.end)} 到期（剩 ${d} 天）`, act: `go('settings')` });
+    }
+  }
+  const pend = S.sessions.filter(s => s.date < t && s.attendance === '已預約');
+  if (pend.length) out.push({ lv: 'warn', html: `有 ${pend.length} 場過去的晤談還沒登錄出席（仍是「已預約」）`, act: `go('report')` });
+  const lb = S.lastBackup;
+  if (!lb) out.push({ lv: 'warn', html: '還沒有建立備份。資料只存在這台裝置，建議現在備份一次。', act: `go('settings')` });
+  else if (daysBetween(lb, t) > 14) out.push({ lv: 'warn', html: `距離上次備份已 ${daysBetween(lb, t)} 天`, act: `go('settings')` });
+  const risky = S.clients.filter(c => ACTIVE.includes(c.status) && (c.risk || []).length);
+  for (const c of risky) out.push({ lv: 'info', html: `<span class="dot"></span>&nbsp;<b>${esc(c.code)}</b> 風險標記：${c.risk.map(esc).join('、')}`, act: `go('client','${c.id}')` });
+  return out;
+}
+function staleClients() {
+  const t = today(), lim = addDays(t, -S.settings.staleWeeks * 7);
+  return S.clients.filter(c => ACTIVE.includes(c.status)).map(c => ({ c, st: clientStat(c) }))
+    .filter(x => !x.st.next && (!x.st.last || x.st.last < lim));
+}
+function nextCode() {
+  const t = today(), p = 'C' + t.slice(2, 4) + t.slice(5, 7) + '-';
+  let n = 1; while (S.clients.some(c => c.code === p + pad(n))) n++;
+  return p + pad(n);
+}
+
+/* ================= 外框與導覽 ================= */
+const ICONS = {
+  today: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>',
+  clients: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.8-3.3 3.4-5 6.5-5s5.7 1.7 6.5 5"/><path d="M16 5.2a3.3 3.3 0 0 1 0 6.6M18.2 14.8c1.7.7 2.8 2.3 3.3 4.7"/></svg>',
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  report: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.8-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.2 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.8 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.2 1.9 1.7 1.7 0 0 0 1.6 1h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.6 1z"/></svg>',
+  lock: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>',
+};
+function go(view, id) { route = { view, id }; closeSheet(); render(); window.scrollTo(0, 0); }
+function render() {
+  if (!S) return;
+  const v = route.view;
+  const views = { today: vToday, clients: vClients, client: vClient, report: vReport, settings: vSettings };
+  const r = (views[v] || vToday)();
+  const tab = v === 'client' ? 'clients' : v;
+  const nb = (k, label) => `<button class="${tab === k ? 'on' : ''}" onclick="go('${k}')">${ICONS[k]}<span>${label}</span></button>`;
+  $('#app').innerHTML = `
+    <div class="top"><div><h1>${r.title}</h1>${r.sub ? `<div class="sub">${r.sub}</div>` : ''}</div><div class="btns">${r.action || ''}<button class="btn sm" onclick="lock()" aria-label="上鎖">上鎖</button></div></div>
+    <main>${r.html}</main>
+    <nav class="tabs"><div class="in">
+      ${nb('today', '今日')}${nb('clients', '個案')}
+      <button class="plus" onclick="editSession()" aria-label="新增晤談"><span class="c">${ICONS.plus}</span></button>
+      ${nb('report', '收入')}${nb('settings', '設定')}
+    </div></nav>`;
+  if (r.mount) r.mount();
+}
+
+/* ================= 今日 ================= */
+function sessRow(s, showDate) {
+  const c = client(s.clientId) || { code: '?', source: 'referral' };
+  const f = filingFor(s.locationId, s.date);
+  return `<button class="item" onclick="editSession('${s.id}')">
+    <div class="time">${showDate ? `<div class="tiny muted">${fmtDate(s.date)}</div>` : ''}${esc(s.time || '--:--')}</div>
+    <div class="grow"><div class="t">${esc(c.code)} ${(c.risk || []).length ? '<span class="dot"></span>' : ''}</div>
+      <div class="small muted">${esc(locName(s.locationId))} · ${esc(s.mode)} ${srcBadge(c.source)} ${!f ? '<span class="badge b-danger">未報備</span>' : ''}</div></div>
+    <div class="right">${attBadge(s.attendance)}</div></button>`;
+}
+function vToday() {
+  const t = today(), m = t.slice(0, 7);
+  const todays = S.sessions.filter(s => s.date === t).sort(byDT);
+  const upcoming = S.sessions.filter(s => s.date > t && s.date <= addDays(t, 7) && s.attendance !== '取消').sort(byDT);
+  const monthDone = S.sessions.filter(s => s.date.startsWith(m) && s.attendance === '完成');
+  const active = S.clients.filter(c => ACTIVE.includes(c.status)).length;
+  const alerts = computeAlerts();
+  const stale = staleClients();
+  let h = '';
+  if (alerts.length) h += alerts.map(a => `<button class="alert ${a.lv}" onclick="${a.act}"><span>${a.html}</span></button>`).join('');
+  h += `<div class="stats" style="margin-top:${alerts.length ? 12 : 0}px">
+    <div class="stat"><div class="n">${monthDone.length}</div><div class="l">本月完成</div></div>
+    <div class="stat"><div class="n">${num(sum(monthDone, 'share'))}</div><div class="l">本月收入</div></div>
+    <div class="stat"><div class="n">${active}</div><div class="l">進行中個案</div></div></div>`;
+  h += `<div class="sec">今天 ${fmtDate(t)}</div>`;
+  h += todays.length ? `<div class="card list">${todays.map(s => sessRow(s)).join('')}</div>` : `<div class="card empty">今天沒有排晤談</div>`;
+  h += `<div class="sec">未來 7 天</div>`;
+  h += upcoming.length ? `<div class="card list">${upcoming.map(s => sessRow(s, true)).join('')}</div>` : `<div class="card empty">未來一週沒有排程</div>`;
+  if (stale.length) {
+    h += `<div class="sec">需要追蹤（超過 ${S.settings.staleWeeks} 週沒見、也沒有下次預約）</div><div class="card list">` +
+      stale.map(({ c, st }) => `<button class="item" onclick="go('client','${c.id}')"><div class="grow"><div class="t">${esc(c.code)}</div><div class="small muted">上次：${st.last ? fmtDate(st.last) : '尚無紀錄'}</div></div>${srcBadge(c.source)}</button>`).join('') + `</div>`;
+  }
+  if (!S.clients.length) h += `<div class="card" style="margin-top:16px"><b>開始使用</b><p class="small muted">先到「個案」新增第一位個案，或到「設定」載入示範資料看看效果。</p><div class="btns"><button class="btn primary" onclick="editClient()">新增個案</button><button class="btn" onclick="go('settings')">前往設定</button></div></div>`;
+  return { title: '今日', sub: fmtDateY(t), html: h };
+}
+
+/* ================= 個案列表與詳情 ================= */
+function vClients() {
+  const f = ui.clientFilter, q = ui.clientQuery.trim().toLowerCase();
+  let list = S.clients.slice();
+  if (f === 'active') list = list.filter(c => ACTIVE.includes(c.status));
+  else if (f === 'referral' || f === 'own') list = list.filter(c => c.source === f && ACTIVE.includes(c.status));
+  else if (f === 'closed') list = list.filter(c => !ACTIVE.includes(c.status));
+  if (q) list = list.filter(c => [c.code, c.name, c.note].some(x => (x || '').toLowerCase().includes(q)));
+  const rows = list.map(c => ({ c, st: clientStat(c) })).sort((a, b) => (b.st.last || '').localeCompare(a.st.last || '') || a.c.code.localeCompare(b.c.code));
+  const chip = (k, t) => `<button class="${f === k ? 'on' : ''}" onclick="ui.clientFilter='${k}';render()">${t}</button>`;
+  let h = `<input type="search" placeholder="搜尋代號、姓名、備註" value="${esc(ui.clientQuery)}" oninput="ui.clientQuery=this.value;clearTimeout(window._q);window._q=setTimeout(()=>{render();const i=$('input[type=search]');i.focus();i.setSelectionRange(i.value.length,i.value.length)},250)" style="margin-bottom:10px">`;
+  h += `<div class="chips">${chip('active', '進行中')}${chip('referral', '派案')}${chip('own', '自帶')}${chip('closed', '結案／暫停')}${chip('all', '全部')}</div>`;
+  h += rows.length ? `<div class="card list">${rows.map(({ c, st }) => `<button class="item" onclick="go('client','${c.id}')">
+      <div class="grow"><div class="t">${esc(c.code)} ${(c.risk || []).length ? '<span class="dot"></span>' : ''} <span class="small muted" style="font-weight:400">${esc(c.name || '')}</span></div>
+      <div class="small muted">${esc(locName(c.locationId))} · ${c.status} · 已談 ${st.count} 次${st.next ? ` · 下次 ${fmtDate(st.next)}` : st.last ? ` · 上次 ${fmtDate(st.last)}` : ''}</div></div>
+      ${srcBadge(c.source)}</button>`).join('')}</div>` : `<div class="card empty">沒有符合的個案</div>`;
+  return { title: '個案', sub: `共 ${S.clients.length} 位`, action: `<button class="btn sm primary" onclick="editClient()">＋ 個案</button>`, html: h };
+}
+function vClient() {
+  const c = client(route.id);
+  if (!c) { route = { view: 'clients' }; return vClients(); }
+  const ss = clientSessions(c.id).reverse();
+  const nums = sessionNumbers(c.id), st = clientStat(c);
+  const income = sum(ss.filter(s => s.attendance === '完成'), 'share');
+  let h = `<button class="btn ghost sm" onclick="go('clients')" style="padding-left:0">‹ 個案列表</button>`;
+  h += `<div class="card"><div class="row" style="margin-bottom:10px"><div class="grow"><div style="font-size:20px;font-weight:700">${esc(c.code)}</div>${c.name ? `<div class="small muted">${esc(c.name)}</div>` : ''}</div>${srcBadge(c.source)}<span class="badge b-mut">${c.status}</span></div>
+    ${(c.risk || []).length ? `<div class="alert danger" style="margin-bottom:10px">風險標記：${c.risk.map(esc).join('、')}</div>` : ''}
+    <dl class="kv">
+      <dt>預設地點</dt><dd>${esc(locName(c.locationId))}</dd>
+      <dt>單次收費</dt><dd>${money(c.fee)}（我的分潤 ${Math.round(rateFor(c.source, c.locationId, today()) * 100)}%）</dd>
+      <dt>開案日</dt><dd>${c.intakeDate ? fmtDateY(c.intakeDate) : '—'}</dd>
+      <dt>晤談次數</dt><dd>${st.count} 次（累計收入 ${money(income)}）</dd>
+      ${c.contact ? `<dt>聯絡方式</dt><dd>${esc(c.contact)}</dd>` : ''}
+      ${c.closeDate ? `<dt>結案日</dt><dd>${fmtDateY(c.closeDate)}</dd>` : ''}
+    </dl>
+    ${c.note ? `<div class="note-h">個案概念化／背景</div><div class="note">${esc(c.note)}</div>` : ''}
+    <div class="btns" style="margin-top:14px"><button class="btn primary" onclick="editSession(null,'${c.id}')">＋ 新增晤談</button><button class="btn" onclick="editClient('${c.id}')">編輯資料</button></div></div>`;
+  h += `<div class="sec">晤談紀錄（${ss.length}）</div>`;
+  h += ss.length ? `<div class="card" style="padding:4px 16px">${ss.map(s => `<details class="sess">
+      <summary><div class="grow"><div class="t">${nums[s.id] ? `第 ${nums[s.id]} 次 · ` : ''}${fmtDateY(s.date)} ${esc(s.time || '')}</div>
+        <div class="small muted">${esc(locName(s.locationId))} · ${esc(s.mode)} ${attBadge(s.attendance)} ${s.topic ? '· ' + esc(s.topic) : ''}</div></div>
+        <div class="right small">${s.attendance === '完成' ? money(s.share) : '—'}</div></summary>
+      ${s.content ? `<div class="note-h">晤談內容</div><div class="note">${esc(s.content)}</div>` : ''}
+      ${s.risk ? `<div class="note-h">風險評估</div><div class="note">${esc(s.risk)}</div>` : ''}
+      ${s.plan ? `<div class="note-h">下次計畫</div><div class="note">${esc(s.plan)}</div>` : ''}
+      ${!s.content && !s.plan && !s.risk ? '<div class="small muted" style="margin-top:6px">尚未寫筆記</div>' : ''}
+      <button class="btn sm" style="margin-top:10px" onclick="editSession('${s.id}')">編輯</button></details>`).join('')}</div>` : `<div class="card empty">還沒有晤談紀錄</div>`;
+  return { title: esc(c.code), sub: `${SRC[c.source]} · ${esc(locName(c.locationId))}`, html: h };
+}
+
+/* ================= 表單小工具 ================= */
+const seg = (name, opts, val) => `<div class="seg">${opts.map(o => `<label><input type="radio" name="${name}" value="${esc(o.v)}" ${o.v === val ? 'checked' : ''}><span>${esc(o.t)}</span></label>`).join('')}</div>`;
+const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`;
+const locOptions = (sel, onlyAway) => S.locations.filter(l => !onlyAway || !l.isHome).map(l => opt(l.id, l.name + (l.isHome ? '（執業登記）' : ''), sel)).join('');
+
+function openSheet(title, body, foot) {
+  $('#sheetTitle').textContent = title;
+  $('#sheetBody').innerHTML = body;
+  $('#sheetFoot').innerHTML = foot || '';
+  $('#sheetFoot').hidden = !foot;
+  $('#sheetWrap').hidden = false;
+  $('#sheetBody').scrollTop = 0;
+  document.body.style.overflow = 'hidden';
+}
+function closeSheet() { $('#sheetWrap').hidden = true; document.body.style.overflow = ''; }
+$('#sheetWrap').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
+const formData = () => Object.fromEntries(new FormData($('#sheetForm')));
+
+/* ================= 晤談表單 ================= */
+function editSession(id, presetClientId) {
+  if (!S.clients.length) { toast('請先新增個案'); editClient(); return; }
+  const s = id ? S.sessions.find(x => x.id === id) : null;
+  const now = new Date(); const nextHour = pad(Math.min(now.getHours() + 1, 21)) + ':00';
+  const cid = s ? s.clientId : presetClientId || (route.view === 'client' ? route.id : '');
+  const c0 = client(cid);
+  const v = s || { clientId: cid, date: today(), time: nextHour, locationId: c0 ? c0.locationId : S.locations[0].id, mode: '個別', attendance: '已預約', fee: c0 ? c0.fee : S.settings.defaultFee, topic: '', content: '', risk: '', plan: '' };
+  const clientsSorted = S.clients.slice().sort((a, b) => (ACTIVE.includes(b.status) - ACTIVE.includes(a.status)) || a.code.localeCompare(b.code));
+  const body = `<form id="sheetForm" onsubmit="return false">
+    <label class="f"><span>個案</span><select name="clientId" required>${cid ? '' : '<option value="">選擇個案…</option>'}${clientsSorted.map(c => opt(c.id, `${c.code}${c.name ? '　' + c.name : ''}（${SRC[c.source]}${ACTIVE.includes(c.status) ? '' : '・' + c.status}）`, v.clientId)).join('')}</select></label>
+    <div class="two"><label class="f"><span>日期</span><input type="date" name="date" value="${v.date}" required></label><label class="f"><span>時間</span><input type="time" name="time" value="${esc(v.time)}" step="900"></label></div>
+    <label class="f"><span>地點</span><select name="locationId">${locOptions(v.locationId)}</select></label>
+    <div id="filingNote"></div>
+    <span class="flabel">形式</span>${seg('mode', MODES.map(m => ({ v: m, t: m })), v.mode)}
+    <span class="flabel">出席</span>${seg('attendance', ATT.map(a => ({ v: a, t: a })), v.attendance)}
+    <label class="f"><span>個案收費（元）</span><input type="number" name="fee" inputmode="numeric" min="0" step="100" value="${v.fee}"></label>
+    <div id="sharePreview" class="preview"></div>
+    <div class="hr"></div>
+    <label class="f"><span>主題／關鍵字</span><input name="topic" value="${esc(v.topic)}" placeholder="例：職場衝突、睡眠"></label>
+    <label class="f"><span>晤談內容</span><textarea name="content" rows="5" placeholder="主訴、重點、介入與個案反應">${esc(v.content)}</textarea></label>
+    <label class="f"><span>風險評估（選填）</span><textarea name="risk" rows="2" placeholder="自傷、自殺、受暴等評估與處置">${esc(v.risk)}</textarea></label>
+    <label class="f"><span>下次計畫</span><textarea name="plan" rows="3" placeholder="下次要接續的議題、作業">${esc(v.plan)}</textarea></label>
+    ${s ? `<button type="button" class="btn danger block" onclick="deleteSession('${s.id}')">刪除這筆晤談</button>` : ''}
+  </form>`;
+  openSheet(s ? '編輯晤談' : '新增晤談', body, `<button class="btn" data-close>取消</button><button class="btn primary" onclick="saveSession(${s ? `'${s.id}'` : 'null'})">儲存</button>`);
+  const f = $('#sheetForm');
+  const upd = (e) => {
+    const d = Object.fromEntries(new FormData(f));
+    const c = client(d.clientId);
+    if (!s && (!e || e.target.name === 'date') && ['已預約', '完成'].includes(d.attendance)) { d.attendance = d.date > today() ? '已預約' : '完成'; f.querySelector(`input[name=attendance][value="${d.attendance}"]`).checked = true; }
+    if (e && e.target.name === 'clientId' && c && !s) { f.locationId.value = c.locationId; f.fee.value = c.fee; d.locationId = c.locationId; d.fee = c.fee; }
+    const fl = filingFor(d.locationId, d.date);
+    $('#filingNote').innerHTML = fl ? (fl.home ? '' : `<div class="alert info" style="margin-top:-4px">支援報備有效：${fmtDate(fl.start)}～${fmtDate(fl.end)}${fl.docNo ? '（' + esc(fl.docNo) + '）' : ''}</div>`)
+      : `<div class="alert danger" style="margin-top:-4px">${esc(locName(d.locationId))} 在這天沒有有效的支援報備</div>`;
+    const p = $('#sharePreview');
+    if (!c) { p.className = 'preview zero'; p.textContent = '選擇個案後會計算分潤'; return; }
+    const rate = rateFor(c.source, d.locationId, d.date);
+    if (d.attendance === '已預約') { p.className = 'preview zero'; p.innerHTML = `已預約：完成後預計收入 ${money((Number(d.fee) || 0) * rate)}（${SRC[c.source]} ${Math.round(rate * 100)}%）`; return; }
+    if (d.attendance !== '完成') { p.className = 'preview zero'; p.textContent = `${d.attendance}：我的收入 NT$0（收費由行政端處理）`; return; }
+    p.className = 'preview'; p.innerHTML = `${SRC[c.source]}案 ${Math.round(rate * 100)}% → 我的收入 <b>${money((Number(d.fee) || 0) * rate)}</b>`;
+  };
+  f.addEventListener('input', upd); f.addEventListener('change', upd); upd();
+}
+async function saveSession(id) {
+  const d = formData();
+  const c = client(d.clientId);
+  if (!c) { toast('請選擇個案'); return; }
+  if (!d.date) { toast('請填日期'); return; }
+  if (!filingFor(d.locationId, d.date) && d.attendance !== '取消' && !confirm(`${locName(d.locationId)} 在 ${d.date} 沒有有效的支援報備。\n仍要儲存嗎？`)) return;
+  const fee = Number(d.fee) || 0;
+  const rate = rateFor(c.source, d.locationId, d.date);
+  const rec = { clientId: c.id, date: d.date, time: d.time, locationId: d.locationId, mode: d.mode, attendance: d.attendance, fee, rate, share: d.attendance === '完成' ? Math.round(fee * rate) : 0, topic: d.topic.trim(), content: d.content.trim(), risk: d.risk.trim(), plan: d.plan.trim() };
+  if (id) Object.assign(S.sessions.find(x => x.id === id), rec, { updatedAt: new Date().toISOString() });
+  else S.sessions.push({ id: uid(), createdAt: new Date().toISOString(), ...rec });
+  if (c.status === '初談' && d.attendance === '完成' && clientSessions(c.id).filter(x => x.attendance === '完成').length >= 2) c.status = '進行中';
+  await persist(); closeSheet(); render(); toast('已儲存');
+}
+async function deleteSession(id) {
+  if (!confirm('確定刪除這筆晤談（含筆記）？刪除後無法復原。')) return;
+  S.sessions = S.sessions.filter(s => s.id !== id);
+  await persist(); closeSheet(); render(); toast('已刪除');
+}
+
+/* ================= 個案表單 ================= */
+function editClient(id) {
+  const c = id ? client(id) : null;
+  const v = c || { code: nextCode(), name: '', contact: '', source: 'referral', locationId: (S.locations.find(l => l.isHome) || S.locations[0]).id, fee: S.settings.defaultFee, status: '初談', intakeDate: today(), closeDate: '', risk: [], note: '' };
+  const body = `<form id="sheetForm" onsubmit="return false">
+    <span class="flabel">個案來源</span>${seg('source', [{ v: 'referral', t: '諮商所派案（60%）' }, { v: 'own', t: '自帶個案（70%）' }], v.source)}
+    <div class="two"><label class="f"><span>代號</span><input name="code" value="${esc(v.code)}" required></label>
+    <label class="f"><span>狀態</span><select name="status">${STATUS.map(x => opt(x, x, v.status)).join('')}</select></label></div>
+    <label class="f"><span>姓名（選填，只存在加密資料中）</span><input name="name" value="${esc(v.name)}" autocomplete="off"></label>
+    <label class="f"><span>聯絡方式（選填）</span><input name="contact" value="${esc(v.contact)}" autocomplete="off"></label>
+    <label class="f"><span>預設地點</span><select name="locationId">${locOptions(v.locationId)}</select></label>
+    <div class="two"><label class="f"><span>單次收費（元）</span><input type="number" name="fee" inputmode="numeric" min="0" step="100" value="${v.fee}"></label>
+    <label class="f"><span>開案日</span><input type="date" name="intakeDate" value="${v.intakeDate || ''}"></label></div>
+    <label class="f"><span>結案日（結案／轉出時填）</span><input type="date" name="closeDate" value="${v.closeDate || ''}"></label>
+    <span class="flabel">風險標記</span><div class="checks">${RISKS.map(r => `<label><input type="checkbox" name="risk_${r}" ${(v.risk || []).includes(r) ? 'checked' : ''}>${r}</label>`).join('')}</div>
+    <label class="f"><span>個案概念化／背景</span><textarea name="note" rows="5" placeholder="主訴、背景、工作目標">${esc(v.note)}</textarea></label>
+    ${c ? `<button type="button" class="btn danger block" onclick="deleteClient('${c.id}')">刪除個案</button>` : ''}
+  </form>`;
+  openSheet(c ? '編輯個案' : '新增個案', body, `<button class="btn" data-close>取消</button><button class="btn primary" onclick="saveClient(${c ? `'${c.id}'` : 'null'})">儲存</button>`);
+}
+async function saveClient(id) {
+  const d = formData();
+  const code = (d.code || '').trim();
+  if (!code) { toast('請填代號'); return; }
+  if (S.clients.some(c => c.code === code && c.id !== id)) { toast('代號重複'); return; }
+  const rec = { code, name: d.name.trim(), contact: d.contact.trim(), source: d.source, locationId: d.locationId, fee: Number(d.fee) || 0, status: d.status, intakeDate: d.intakeDate, closeDate: d.closeDate, risk: RISKS.filter(r => d['risk_' + r]), note: d.note.trim() };
+  if (['結案', '轉出'].includes(rec.status) && !rec.closeDate) rec.closeDate = today();
+  let cid = id;
+  if (id) Object.assign(client(id), rec);
+  else { cid = uid(); S.clients.push({ id: cid, createdAt: new Date().toISOString(), ...rec }); }
+  await persist(); closeSheet(); go('client', cid); toast('已儲存');
+}
+async function deleteClient(id) {
+  const n = S.sessions.filter(s => s.clientId === id).length;
+  if (!confirm(`確定刪除這位個案${n ? `以及 ${n} 筆晤談紀錄` : ''}？刪除後無法復原。\n（若只是結束服務，建議把狀態改為「結案」）`)) return;
+  S.clients = S.clients.filter(c => c.id !== id); S.sessions = S.sessions.filter(s => s.clientId !== id);
+  await persist(); go('clients'); toast('已刪除');
+}
+
+/* ================= 收入報表 ================= */
+function vReport() {
+  const mode = ui.repMode;
+  const key = mode === 'month' ? ui.repMonth : ui.repYear;
+  const ss = S.sessions.filter(s => s.date.startsWith(key)).sort(byDT);
+  const done = ss.filter(s => s.attendance === '完成');
+  const booked = ss.filter(s => s.attendance === '已預約');
+  const groups = [];
+  for (const l of S.locations) for (const src of ['referral', 'own']) {
+    const g = ss.filter(s => s.locationId === l.id && (client(s.clientId) || {}).source === src);
+    if (!g.length) continue;
+    const gd = g.filter(s => s.attendance === '完成');
+    groups.push({ l, src, n: gd.length, miss: g.filter(s => ['取消', '爽約'].includes(s.attendance)).length, fee: sum(gd, 'fee'), share: sum(gd, 'share') });
+  }
+  const unfiled = done.filter(s => !filingFor(s.locationId, s.date));
+  let h = `<div class="seg">${[['month', '月報'], ['year', '年報']].map(([k, t]) => `<label><input type="radio" name="rm" ${mode === k ? 'checked' : ''} onchange="ui.repMode='${k}';render()"><span>${t}</span></label>`).join('')}</div>`;
+  h += mode === 'month'
+    ? `<input type="month" value="${ui.repMonth}" onchange="if(this.value){ui.repMonth=this.value;render()}" style="margin-bottom:12px">`
+    : `<select onchange="ui.repYear=this.value;render()" style="margin-bottom:12px">${yearsAvail().map(y => opt(y, y + ' 年', ui.repYear)).join('')}</select>`;
+  h += `<div class="card"><div class="small muted">${mode === 'month' ? key.replace('-', ' 年 ') + ' 月' : key + ' 年'} 我的收入</div><div class="big">${money(sum(done, 'share'))}</div>
+    <div class="small muted">完成 ${done.length} 場 · 個案總收費 ${money(sum(done, 'fee'))} · 取消／爽約 ${ss.filter(s => ['取消', '爽約'].includes(s.attendance)).length} 場</div>${booked.length ? `<div class="small muted">另有已預約 ${booked.length} 場，完成後預計 +${money(sum(booked.map(s => ({ v: s.fee * rateFor((client(s.clientId) || {}).source, s.locationId, s.date) })), 'v'))}</div>` : ''}</div>`;
+  if (unfiled.length) h += `<div class="alert danger">有 ${unfiled.length} 場完成的晤談不在支援報備期間內，請核對</div>`;
+  h += `<div class="sec">依地點 × 來源（對帳用）</div>`;
+  h += groups.length ? `<div class="card" style="padding:6px 12px"><table><thead><tr><th>地點／來源</th><th>場次</th><th>收費</th><th>我的收入</th></tr></thead><tbody>
+    ${groups.map(g => `<tr><td>${esc(g.l.short || g.l.name)} ${srcBadge(g.src)}${g.miss ? `<div class="tiny muted">另有取消／爽約 ${g.miss}</div>` : ''}</td><td>${g.n}</td><td>${num(g.fee)}</td><td>${num(g.share)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><td>合計</td><td>${done.length}</td><td>${num(sum(done, 'fee'))}</td><td>${num(sum(done, 'share'))}</td></tr></tfoot></table></div>` : `<div class="card empty">這段期間沒有晤談</div>`;
+  if (mode === 'year') {
+    const months = [...Array(12)].map((_, i) => key + '-' + pad(i + 1));
+    h += `<div class="sec">每月明細</div><div class="card" style="padding:6px 12px"><table><thead><tr><th>月份</th><th>派案</th><th>自帶</th><th>我的收入</th></tr></thead><tbody>
+      ${months.map(m => { const md = done.filter(s => s.date.startsWith(m)); if (!md.length) return ''; const r = md.filter(s => (client(s.clientId) || {}).source === 'referral').length; return `<tr><td>${Number(m.slice(5))} 月</td><td>${r}</td><td>${md.length - r}</td><td>${num(sum(md, 'share'))}</td></tr>`; }).join('')}
+      </tbody></table></div>`;
+  } else if (ss.length) {
+    h += `<div class="sec">場次明細</div><div class="card list">${ss.map(s => { const c = client(s.clientId) || { code: '?' }; return `<button class="item" onclick="editSession('${s.id}')"><div class="grow"><div class="t">${fmtDate(s.date)} ${esc(c.code)}</div><div class="small muted">${esc(locName(s.locationId))} ${srcBadge(c.source)} ${attBadge(s.attendance)}</div></div><div class="right small">${s.attendance === '完成' ? `${num(s.fee)} × ${Math.round(s.rate * 100)}%<div><b>${num(s.share)}</b></div>` : '0'}</div></button>`; }).join('')}</div>`;
+  }
+  h += `<button class="btn block" style="margin-top:8px" onclick="exportCSV()">匯出 CSV（不含姓名與筆記）</button>`;
+  return { title: '收入', sub: '派案 60% · 自帶 70%', html: h };
+}
+function yearsAvail() {
+  const ys = new Set([today().slice(0, 4), ...S.sessions.map(s => s.date.slice(0, 4))]);
+  return [...ys].sort().reverse();
+}
+async function exportCSV() {
+  const key = ui.repMode === 'month' ? ui.repMonth : ui.repYear;
+  const ss = S.sessions.filter(s => s.date.startsWith(key)).sort(byDT);
+  const q = x => `"${String(x ?? '').replace(/"/g, '""')}"`;
+  const lines = [['日期', '時間', '個案代號', '來源', '地點', '形式', '出席', '個案收費', '分潤比例', '我的收入', '支援報備'].map(q).join(',')];
+  for (const s of ss) { const c = client(s.clientId) || {}; const f = filingFor(s.locationId, s.date); lines.push([s.date, s.time, c.code, SRC[c.source], locName(s.locationId), s.mode, s.attendance, s.fee, Math.round(s.rate * 100) + '%', s.share, f ? (f.home ? '執業登記處所' : f.docNo || '有效') : '未報備'].map(q).join(',')); }
+  await saveFile(`收入明細-${key}.csv`, '\ufeff' + lines.join('\r\n'), 'text/csv');
+}
+async function saveFile(name, text, type) {
+  const file = new File([text], name, { type });
+  const touch = navigator.maxTouchPoints > 0;
+  if (touch && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  return true;
+}
+
+/* ================= 設定 ================= */
+function filingState(f) {
+  const t = today();
+  if (f.end < t) return '<span class="badge b-mut">已過期</span>';
+  if (f.start > t) return '<span class="badge b-mut">尚未開始</span>';
+  if (daysBetween(t, f.end) <= S.settings.filingWarnDays) return '<span class="badge b-warn">即將到期</span>';
+  return '<span class="badge b-ref">有效</span>';
+}
+function vSettings() {
+  const away = S.locations.filter(l => !l.isHome);
+  const fs = S.filings.slice().sort((a, b) => b.start.localeCompare(a.start));
+  let h = `<div class="sec">支援報備 <button class="btn sm" onclick="editFiling()">＋ 新增</button></div>`;
+  h += fs.length ? `<div class="card list">${fs.map(f => `<button class="item" onclick="editFiling('${f.id}')"><div class="grow"><div class="t">${esc(locName(f.locationId))} ${filingState(f)}</div><div class="small muted">${fmtDateY(f.start)} ～ ${fmtDateY(f.end)}${f.docNo ? ' · ' + esc(f.docNo) : ''}</div></div></button>`).join('')}</div>`
+    : `<div class="card empty">還沒有報備紀錄。到 ${away.map(l => esc(l.short || l.name)).join('、') || '其他分館'} 接案前，請先登錄核准的期間。</div>`;
+  h += `<div class="sec">執業地點 <button class="btn sm" onclick="editLocation()">＋ 新增</button></div><div class="card list">${S.locations.map(l => `<button class="item" onclick="editLocation('${l.id}')"><div class="grow"><div class="t">${esc(l.name)}</div><div class="small muted">${esc(l.address || '未填地址')}</div></div>${l.isHome ? '<span class="badge b-ref">執業登記</span>' : '<span class="badge b-mut">需支援報備</span>'}</button>`).join('')}</div>`;
+  const rs = S.rules.slice().sort((a, b) => a.source.localeCompare(b.source) || b.effective.localeCompare(a.effective));
+  h += `<div class="sec">拆帳規則 <button class="btn sm" onclick="editRule()">＋ 新增</button></div><div class="card list">${rs.map(r => `<button class="item" onclick="editRule('${r.id}')"><div class="grow"><div class="t">${SRC[r.source]}案 ${Math.round(r.rate * 100)}%</div><div class="small muted">${r.effective <= '2000-01-01' ? '一直以來' : fmtDateY(r.effective) + ' 起'} · ${r.locationId ? esc(locName(r.locationId)) : '所有地點'}</div></div>${srcBadge(r.source)}</button>`).join('')}</div>
+    <p class="tiny muted" style="margin:6px 4px">比例調整時請「新增」一條有生效日的規則，不要改舊的；已經儲存的晤談會保留當時的比例。</p>`;
+  h += `<div class="sec">備份與同步</div><div class="card">
+    <p class="small" style="margin-top:0">資料只以加密形式存在這台裝置。備份檔也是加密的，要用你的密碼才能開。<br>iPhone 和 Mac 之間：在一台匯出，用 AirDrop 或 iCloud 雲碟傳過去，再在另一台匯入。</p>
+    <p class="small muted">上次備份：${S.lastBackup ? fmtDateY(S.lastBackup) : '從未'}</p>
+    <div class="btns"><button class="btn primary" onclick="exportBackup()">匯出加密備份</button><label class="btn">匯入備份<input type="file" accept=".json,application/json" hidden onchange="importBackup(this.files[0]);this.value=''"></label></div></div>`;
+  h += `<div class="sec">一般</div><div class="card"><form id="genForm" onsubmit="return false">
+    <div class="two"><label class="f"><span>預設單次收費</span><input type="number" name="defaultFee" value="${S.settings.defaultFee}" step="100"></label>
+    <label class="f"><span>閒置幾分鐘自動上鎖</span><input type="number" name="autoLockMin" value="${S.settings.autoLockMin}" min="1" max="60"></label></div>
+    <div class="two"><label class="f"><span>幾週沒見要提醒追蹤</span><input type="number" name="staleWeeks" value="${S.settings.staleWeeks}" min="1"></label>
+    <label class="f"><span>報備到期前幾天提醒</span><input type="number" name="filingWarnDays" value="${S.settings.filingWarnDays}" min="1"></label></div>
+    <button class="btn" onclick="saveGeneral()">儲存設定</button></form></div>`;
+  h += `<div class="sec">安全</div><div class="card"><div class="btns"><button class="btn" onclick="changePass()">變更密碼</button><button class="btn" onclick="lock()">立即上鎖</button></div></div>`;
+  h += `<div class="sec">試用與重設</div><div class="card"><div class="btns"><button class="btn" onclick="loadDemo()">載入示範資料</button><button class="btn danger" onclick="wipeAll()">清除全部資料</button></div><p class="tiny muted" style="margin-bottom:0">示範資料都是虛構的，正式使用前請先清除。</p></div>`;
+  h += `<p class="tiny muted center" style="text-align:center;margin-top:20px">資料版本 ${S.version} · 最後更新 ${S.updatedAt ? new Date(S.updatedAt).toLocaleString('zh-TW') : '—'}</p>`;
+  return { title: '設定', html: h };
+}
+async function saveGeneral() {
+  const d = Object.fromEntries(new FormData($('#genForm')));
+  for (const k of ['defaultFee', 'autoLockMin', 'staleWeeks', 'filingWarnDays']) { const n = Number(d[k]); if (n > 0 || (k === 'defaultFee' && n >= 0)) S.settings[k] = n; }
+  await persist(); render(); toast('已儲存');
+}
+function editFiling(id) {
+  const away = S.locations.filter(l => !l.isHome);
+  if (!away.length) { toast('請先新增需要支援報備的地點'); return; }
+  const f = id ? S.filings.find(x => x.id === id) : null;
+  const v = f || { locationId: away[0].id, start: today(), end: addDays(today(), 364), docNo: '', agency: '', note: '' };
+  openSheet(f ? '編輯支援報備' : '新增支援報備', `<form id="sheetForm" onsubmit="return false">
+    <label class="f"><span>支援地點</span><select name="locationId">${locOptions(v.locationId, true)}</select></label>
+    <div class="two"><label class="f"><span>核准起日</span><input type="date" name="start" value="${v.start}" required></label><label class="f"><span>核准迄日</span><input type="date" name="end" value="${v.end}" required></label></div>
+    <label class="f"><span>核准文號（選填）</span><input name="docNo" value="${esc(v.docNo)}"></label>
+    <label class="f"><span>受理衛生局（選填）</span><input name="agency" value="${esc(v.agency)}" placeholder="例：臺北市政府衛生局"></label>
+    <label class="f"><span>備註</span><textarea name="note" rows="2" placeholder="例：每週六上午">${esc(v.note)}</textarea></label>
+    ${f ? `<button type="button" class="btn danger block" onclick="delItem('filings','${f.id}')">刪除</button>` : ''}</form>`,
+    `<button class="btn" data-close>取消</button><button class="btn primary" onclick="saveFiling(${f ? `'${f.id}'` : 'null'})">儲存</button>`);
+}
+async function saveFiling(id) {
+  const d = formData();
+  if (!d.start || !d.end || d.end < d.start) { toast('請確認起訖日期'); return; }
+  const rec = { locationId: d.locationId, start: d.start, end: d.end, docNo: d.docNo.trim(), agency: d.agency.trim(), note: d.note.trim() };
+  if (id) Object.assign(S.filings.find(x => x.id === id), rec); else S.filings.push({ id: uid(), ...rec });
+  await persist(); closeSheet(); render(); toast('已儲存');
+}
+function editLocation(id) {
+  const l = id ? loc(id) : null;
+  const v = l || { name: '', short: '', address: '', isHome: false };
+  openSheet(l ? '編輯地點' : '新增地點', `<form id="sheetForm" onsubmit="return false">
+    <label class="f"><span>機構名稱</span><input name="name" value="${esc(v.name)}" required></label>
+    <label class="f"><span>簡稱（列表用）</span><input name="short" value="${esc(v.short)}" placeholder="例：博愛"></label>
+    <label class="f"><span>地址</span><input name="address" value="${esc(v.address)}"></label>
+    <div class="checks"><label><input type="checkbox" name="isHome" ${v.isHome ? 'checked' : ''}>這是我的執業登記處所（不需支援報備）</label></div>
+    ${l ? `<button type="button" class="btn danger block" onclick="deleteLocation('${l.id}')">刪除地點</button>` : ''}</form>`,
+    `<button class="btn" data-close>取消</button><button class="btn primary" onclick="saveLocation(${l ? `'${l.id}'` : 'null'})">儲存</button>`);
+}
+async function saveLocation(id) {
+  const d = formData();
+  if (!d.name.trim()) { toast('請填名稱'); return; }
+  const rec = { name: d.name.trim(), short: d.short.trim(), address: d.address.trim(), isHome: !!d.isHome };
+  if (rec.isHome) S.locations.forEach(l => { l.isHome = false; });
+  if (id) Object.assign(loc(id), rec); else S.locations.push({ id: uid(), ...rec });
+  if (!S.locations.some(l => l.isHome)) toast('提醒：目前沒有設定執業登記處所');
+  await persist(); closeSheet(); render();
+}
+async function deleteLocation(id) {
+  if (S.sessions.some(s => s.locationId === id) || S.clients.some(c => c.locationId === id)) { toast('這個地點已有個案或晤談，無法刪除'); return; }
+  if (!confirm('確定刪除這個地點？')) return;
+  S.locations = S.locations.filter(l => l.id !== id); S.filings = S.filings.filter(f => f.locationId !== id); S.rules = S.rules.filter(r => r.locationId !== id);
+  await persist(); closeSheet(); render();
+}
+function editRule(id) {
+  const r = id ? S.rules.find(x => x.id === id) : null;
+  const v = r || { source: 'referral', rate: 0.6, effective: today(), locationId: '' };
+  openSheet(r ? '編輯拆帳規則' : '新增拆帳規則', `<form id="sheetForm" onsubmit="return false">
+    <span class="flabel">個案來源</span>${seg('source', [{ v: 'referral', t: '派案' }, { v: 'own', t: '自帶' }], v.source)}
+    <div class="two"><label class="f"><span>我的分潤（%）</span><input type="number" name="rate" value="${Math.round(v.rate * 100)}" min="0" max="100" inputmode="numeric"></label>
+    <label class="f"><span>生效日</span><input type="date" name="effective" value="${v.effective}"></label></div>
+    <label class="f"><span>適用地點</span><select name="locationId">${opt('', '所有地點', v.locationId)}${S.locations.map(l => opt(l.id, l.name, v.locationId)).join('')}</select></label>
+    <p class="tiny muted">修改規則不會改到已儲存的晤談；新規則只套用到之後新增或重新儲存的晤談。</p>
+    ${r ? `<button type="button" class="btn danger block" onclick="delItem('rules','${r.id}')">刪除規則</button>` : ''}</form>`,
+    `<button class="btn" data-close>取消</button><button class="btn primary" onclick="saveRule(${r ? `'${r.id}'` : 'null'})">儲存</button>`);
+}
+async function saveRule(id) {
+  const d = formData();
+  const rate = Number(d.rate) / 100;
+  if (!(rate >= 0 && rate <= 1)) { toast('比例需在 0–100 之間'); return; }
+  const rec = { source: d.source, rate, effective: d.effective || '2000-01-01', locationId: d.locationId };
+  if (id) Object.assign(S.rules.find(x => x.id === id), rec); else S.rules.push({ id: uid(), ...rec });
+  await persist(); closeSheet(); render(); toast('已儲存');
+}
+async function delItem(coll, id) {
+  if (!confirm('確定刪除？')) return;
+  S[coll] = S[coll].filter(x => x.id !== id);
+  await persist(); closeSheet(); render();
+}
+
+/* ================= 備份、密碼、上鎖 ================= */
+async function exportBackup() {
+  S.lastBackup = today();
+  const blob = await seal(S, KEY, SALT);
+  blob.exportedAt = new Date().toISOString();
+  const ok = await saveFile(`casemgr-backup-${today().replace(/-/g, '')}.json`, JSON.stringify(blob), 'application/json');
+  if (ok) { await persist(); render(); toast('已匯出加密備份'); } else S.lastBackup = null;
+}
+function askPass(title, msg) {
+  return new Promise(res => {
+    openSheet(title, `<form id="sheetForm" onsubmit="return false"><p class="small">${msg}</p><input type="password" name="pw" autocomplete="current-password" autofocus></form>`,
+      `<button class="btn" data-close id="apCancel">取消</button><button class="btn primary" id="apOk">確定</button>`);
+    $('#apOk').onclick = () => { const v = formData().pw; closeSheet(); res(v); };
+    $('#apCancel').onclick = () => res(null);
+    $('#sheetForm').onsubmit = e => { e.preventDefault(); $('#apOk').click(); };
+  });
+}
+async function importBackup(file) {
+  if (!file) return;
+  let blob;
+  try { blob = JSON.parse(await file.text()); if (blob.app !== 'casemgr') throw 0; } catch { toast('這不是本系統的備份檔'); return; }
+  const pw = await askPass('匯入備份', '請輸入「建立這份備份時」使用的密碼。');
+  if (!pw) return;
+  let data;
+  try { data = await unseal(blob, await deriveKey(pw, unb64(blob.salt))); } catch { toast('密碼不正確'); return; }
+  if (!confirm(`這份備份有 ${data.clients.length} 位個案、${data.sessions.length} 筆晤談（最後更新 ${data.updatedAt ? new Date(data.updatedAt).toLocaleString('zh-TW') : '未知'}）。\n\n匯入後會「取代」這台裝置目前的全部資料（目前 ${S.clients.length} 位個案、${S.sessions.length} 筆晤談）。確定嗎？`)) return;
+  S = data; await persist(); go('today'); toast('已匯入，之後仍用這台裝置的密碼解鎖');
+}
+async function changePass() {
+  openSheet('變更密碼', `<form id="sheetForm" onsubmit="return false"><label class="f"><span>新密碼（至少 8 個字元）</span><input type="password" name="p1" autocomplete="new-password"></label><label class="f"><span>再輸入一次</span><input type="password" name="p2" autocomplete="new-password"></label><p class="tiny muted">舊的備份檔仍需要用舊密碼開啟。</p></form>`,
+    `<button class="btn" data-close>取消</button><button class="btn primary" onclick="doChangePass()">變更</button>`);
+}
+async function doChangePass() {
+  const d = formData();
+  if (d.p1.length < 8) { toast('密碼至少 8 個字元'); return; }
+  if (d.p1 !== d.p2) { toast('兩次輸入不一致'); return; }
+  SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(d.p1, SALT);
+  await persist(); closeSheet(); toast('密碼已變更');
+}
+async function wipeAll() {
+  const t = prompt('這會永久刪除這台裝置上的全部個案、晤談與設定，無法復原。\n如果確定，請輸入「刪除」：');
+  if (t !== '刪除') return;
+  await idb.del('vault'); S = null; KEY = null; closeSheet(); renderLock(false);
+}
+function lock() { S = null; KEY = null; SALT = null; closeSheet(); renderLock(true); }
+
+function renderLock(hasVault) {
+  $('#app').innerHTML = `<div class="lock"><div class="lock-card">
+    <div class="lock-mark">${ICONS.lock}</div>
+    <h1>個案管理</h1>
+    <p class="small muted">${hasVault ? '輸入密碼解鎖' : '第一次使用：設定一組密碼。<br>資料只會以加密形式存在這台裝置。'}</p>
+    <form id="lockForm">
+      <input type="password" id="pw" placeholder="密碼" autocomplete="${hasVault ? 'current-password' : 'new-password'}" required>
+      ${hasVault ? '' : '<input type="password" id="pw2" placeholder="再輸入一次" autocomplete="new-password" required>'}
+      <button class="btn primary block" id="lockBtn">${hasVault ? '解鎖' : '建立'}</button>
+      <div class="err" id="lockErr"></div>
+    </form>
+    ${hasVault ? '' : '<p class="tiny muted">至少 8 個字元。忘記密碼就無法還原資料，請另外妥善保存（例如存在 iCloud 鑰匙圈）。</p>'}
+  </div></div>`;
+  const pw = $('#pw'); setTimeout(() => pw.focus(), 50);
+  $('#lockForm').onsubmit = async e => {
+    e.preventDefault();
+    const btn = $('#lockBtn'), err = $('#lockErr'); err.textContent = '';
+    if (!hasVault) {
+      if (pw.value.length < 8) { err.textContent = '密碼至少 8 個字元'; return; }
+      if (pw.value !== $('#pw2').value) { err.textContent = '兩次輸入不一致'; return; }
+    }
+    btn.disabled = true; btn.textContent = hasVault ? '解鎖中…' : '建立中…';
+    try {
+      if (hasVault) {
+        const v = await idb.get('vault');
+        SALT = unb64(v.salt); KEY = await deriveKey(pw.value, SALT);
+        S = await unseal(v, KEY);
+      } else {
+        SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(pw.value, SALT);
+        S = freshState(); await persist();
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+      }
+      lastAct = Date.now(); go('today');
+    } catch (ex) {
+      S = null; KEY = null; err.textContent = hasVault ? '密碼不正確' : '建立失敗：' + ex.message;
+      btn.disabled = false; btn.textContent = hasVault ? '解鎖' : '建立';
+    }
+  };
+}
+
+/* ================= 示範資料 ================= */
+async function loadDemo() {
+  if (!confirm('載入虛構的示範個案與晤談？（會加在現有資料之後）')) return;
+  const home = S.locations.find(l => l.isHome) || S.locations[0];
+  const away = S.locations.find(l => !l.isHome);
+  const t = today();
+  const mk = (code, source, l, fee, status, risk = [], note = '') => { const c = { id: uid(), code, name: '', contact: '', source, locationId: l.id, fee, status, intakeDate: addDays(t, -100), closeDate: '', risk, note, demo: true }; S.clients.push(c); return c; };
+  const cs = [
+    mk('D-01', 'referral', home, 2000, '進行中', [], '（示範）工作壓力與睡眠困擾，目標為建立界線與放鬆技巧。'),
+    mk('D-02', 'referral', home, 2000, '進行中', ['自傷／自殺']),
+    mk('D-03', 'own', home, 2400, '進行中'),
+    mk('D-04', 'own', away || home, 2400, '進行中'),
+    mk('D-05', 'referral', home, 2000, '初談'),
+    mk('D-06', 'referral', home, 2000, '進行中'),
+    mk('D-07', 'own', home, 2400, '結案'),
+  ];
+  const topics = ['職場人際', '睡眠與焦慮', '家庭溝通', '情緒調節', '自我價值', '關係議題'];
+  cs.forEach((c, i) => {
+    const n = c.status === '初談' ? 1 : 6 + (i % 4);
+    for (let k = 0; k < n; k++) {
+      const date = addDays(t, -7 * (n - k) + (i % 3) - (c.status === '進行中' && i === 5 ? 35 : 0));
+      const att = k === 2 && i % 2 ? '爽約' : k === 4 && i % 3 === 0 ? '取消' : '完成';
+      const rate = rateFor(c.source, c.locationId, date);
+      S.sessions.push({ id: uid(), clientId: c.id, date, time: pad(10 + i) + ':00', locationId: c.locationId, mode: '個別', attendance: att, fee: c.fee, rate, share: att === '完成' ? Math.round(c.fee * rate) : 0, topic: topics[(i + k) % topics.length], content: att === '完成' ? '（示範筆記）' : '', risk: '', plan: '', demo: true });
+    }
+    if (ACTIVE.includes(c.status) && i !== 5) S.sessions.push({ id: uid(), clientId: c.id, date: addDays(t, i % 7), time: pad(10 + i) + ':00', locationId: c.locationId, mode: '個別', attendance: addDays(t, i % 7) > t ? '已預約' : '完成', fee: c.fee, rate: rateFor(c.source, c.locationId, t), share: addDays(t, i % 7) > t ? 0 : Math.round(c.fee * rateFor(c.source, c.locationId, t)), topic: '', content: '', risk: '', plan: '', demo: true });
+  });
+  if (away) S.filings.push({ id: uid(), locationId: away.id, start: addDays(t, -120), end: addDays(t, 2), docNo: '（示範）', agency: '', note: '' });
+  await persist(); go('today'); toast('已載入示範資料');
+}
+
+/* ================= 自動上鎖與隱私遮罩 ================= */
+let lastAct = Date.now();
+['pointerdown', 'keydown', 'touchstart', 'input'].forEach(ev => addEventListener(ev, () => { lastAct = Date.now(); }, { passive: true, capture: true }));
+const idleTooLong = () => S && Date.now() - lastAct > S.settings.autoLockMin * 60000;
+setInterval(() => { if (idleTooLong()) lock(); }, 15000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') document.body.classList.add('veil');
+  else { document.body.classList.remove('veil'); if (idleTooLong()) lock(); }
+});
+addEventListener('pagehide', () => document.body.classList.add('veil'));
+addEventListener('pageshow', () => document.body.classList.remove('veil'));
+
+/* ================= 啟動 ================= */
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+(async function boot() {
+  if (!window.crypto || !crypto.subtle) { $('#app').innerHTML = '<div class="lock"><p>需要用 https 網址開啟，才能使用加密功能。</p></div>'; return; }
+  try { renderLock(!!(await idb.get('vault'))); }
+  catch (e) { $('#app').innerHTML = `<div class="lock"><p>無法存取本機儲存空間：${esc(e.message)}<br>（請不要用私密瀏覽模式）</p></div>`; }
+})();
+</script>
+</body>
+</html>
