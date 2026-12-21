@@ -199,13 +199,14 @@ async function unseal(blob, key) {
   return JSON.parse(td.decode(pt));
 }
 
-let S = null, KEY = null, SALT = null;
+let S = null, KEY = null, SALT = null, PASS = null;
 let route = { view: 'today' };
 const ui = { clientFilter: 'active', clientQuery: '', repMode: 'month', repMonth: today().slice(0, 7), repYear: today().slice(0, 4) };
 
 async function persist() {
   S.updatedAt = new Date().toISOString();
   await idb.set('vault', await seal(S, KEY, SALT));
+  dirty = true; scheduleSync();
 }
 
 function freshState() {
@@ -213,15 +214,15 @@ function freshState() {
     version: 1, createdAt: new Date().toISOString(), lastBackup: null,
     settings: { autoLockMin: 5, defaultFee: 2000, staleWeeks: 4, filingWarnDays: 30 },
     locations: [
-      { id: uid(), name: '擁抱雙和心理諮商所', short: '雙和', address: '新北市永和區中和路343號12樓', isHome: true },
-      { id: uid(), name: '擁抱心理諮商所博愛館', short: '博愛', address: '', isHome: false },
+      { id: 'loc-home', name: '擁抱雙和心理諮商所', short: '雙和', address: '新北市永和區中和路343號12樓', isHome: true },
+      { id: 'loc-boai', name: '擁抱心理諮商所博愛館', short: '博愛', address: '', isHome: false },
     ],
     filings: [],
     rules: [
-      { id: uid(), source: 'referral', rate: 0.6, effective: '2000-01-01', locationId: '' },
-      { id: uid(), source: 'own', rate: 0.7, effective: '2000-01-01', locationId: '' },
+      { id: 'rule-ref', source: 'referral', rate: 0.6, effective: '2000-01-01', locationId: '' },
+      { id: 'rule-own', source: 'own', rate: 0.7, effective: '2000-01-01', locationId: '' },
     ],
-    clients: [], sessions: [],
+    clients: [], sessions: [], deleted: {},
   };
 }
 
@@ -271,8 +272,10 @@ function computeAlerts() {
   }
   const pend = S.sessions.filter(s => s.date < t && s.attendance === '已預約');
   if (pend.length) out.push({ lv: 'warn', html: `有 ${pend.length} 場過去的晤談還沒登錄出席（仍是「已預約」）`, act: `go('report')` });
+  if (gLinked() && !gToken()) out.push({ lv: 'warn', html: 'Google 同步需要重新連線（資料仍安全存在這台裝置）', act: 'gAuth()' });
   const lb = S.lastBackup;
-  if (!lb) out.push({ lv: 'warn', html: '還沒有建立備份。資料只存在這台裝置，建議現在備份一次。', act: `go('settings')` });
+  const synced = gLinked() && Date.now() - Number(localStorage.getItem('glastsync') || 0) < 14 * 86400000;
+  if (synced) { /* 已自動備份到雲端 */ } else if (!lb) out.push({ lv: 'warn', html: '還沒有建立備份。資料只存在這台裝置，建議現在備份一次。', act: `go('settings')` });
   else if (daysBetween(lb, t) > 14) out.push({ lv: 'warn', html: `距離上次備份已 ${daysBetween(lb, t)} 天`, act: `go('settings')` });
   const risky = S.clients.filter(c => ACTIVE.includes(c.status) && (c.risk || []).length);
   for (const c of risky) out.push({ lv: 'info', html: `<span class="dot"></span>&nbsp;<b>${esc(c.code)}</b> 風險標記：${c.risk.map(esc).join('、')}`, act: `go('client','${c.id}')` });
@@ -307,7 +310,7 @@ function render() {
   const tab = v === 'client' ? 'clients' : v;
   const nb = (k, label) => `<button class="${tab === k ? 'on' : ''}" onclick="go('${k}')">${ICONS[k]}<span>${label}</span></button>`;
   $('#app').innerHTML = `
-    <div class="top"><div><h1>${r.title}</h1>${r.sub ? `<div class="sub">${r.sub}</div>` : ''}</div><div class="btns">${r.action || ''}<button class="btn sm" onclick="lock()" aria-label="上鎖">上鎖</button></div></div>
+    <div class="top"><div><h1>${r.title}</h1>${r.sub ? `<div class="sub">${r.sub}</div>` : ''}</div><div class="btns">${r.action || ''}${syncBtnHtml()}<button class="btn sm" onclick="lock()" aria-label="上鎖">上鎖</button></div></div>
     <main>${r.html}</main>
     <nav class="tabs"><div class="in">
       ${nb('today', '今日')}${nb('clients', '個案')}
@@ -473,15 +476,15 @@ async function saveSession(id) {
   if (!filingFor(d.locationId, d.date) && d.attendance !== '取消' && !confirm(`${locName(d.locationId)} 在 ${d.date} 沒有有效的支援報備。\n仍要儲存嗎？`)) return;
   const fee = Number(d.fee) || 0;
   const rate = rateFor(c.source, d.locationId, d.date);
-  const rec = { clientId: c.id, date: d.date, time: d.time, locationId: d.locationId, mode: d.mode, attendance: d.attendance, fee, rate, share: d.attendance === '完成' ? Math.round(fee * rate) : 0, topic: d.topic.trim(), content: d.content.trim(), risk: d.risk.trim(), plan: d.plan.trim() };
+  const rec = { updatedAt: nowISO(), clientId: c.id, date: d.date, time: d.time, locationId: d.locationId, mode: d.mode, attendance: d.attendance, fee, rate, share: d.attendance === '完成' ? Math.round(fee * rate) : 0, topic: d.topic.trim(), content: d.content.trim(), risk: d.risk.trim(), plan: d.plan.trim() };
   if (id) Object.assign(S.sessions.find(x => x.id === id), rec, { updatedAt: new Date().toISOString() });
   else S.sessions.push({ id: uid(), createdAt: new Date().toISOString(), ...rec });
-  if (c.status === '初談' && d.attendance === '完成' && clientSessions(c.id).filter(x => x.attendance === '完成').length >= 2) c.status = '進行中';
+  if (c.status === '初談' && d.attendance === '完成' && clientSessions(c.id).filter(x => x.attendance === '完成').length >= 2) { c.status = '進行中'; c.updatedAt = nowISO(); }
   await persist(); closeSheet(); render(); toast('已儲存');
 }
 async function deleteSession(id) {
   if (!confirm('確定刪除這筆晤談（含筆記）？刪除後無法復原。')) return;
-  S.sessions = S.sessions.filter(s => s.id !== id);
+  tomb(id); S.sessions = S.sessions.filter(s => s.id !== id);
   await persist(); closeSheet(); render(); toast('已刪除');
 }
 
@@ -510,7 +513,7 @@ async function saveClient(id) {
   const code = (d.code || '').trim();
   if (!code) { toast('請填代號'); return; }
   if (S.clients.some(c => c.code === code && c.id !== id)) { toast('代號重複'); return; }
-  const rec = { code, name: d.name.trim(), contact: d.contact.trim(), source: d.source, locationId: d.locationId, fee: Number(d.fee) || 0, status: d.status, intakeDate: d.intakeDate, closeDate: d.closeDate, risk: RISKS.filter(r => d['risk_' + r]), note: d.note.trim() };
+  const rec = { updatedAt: nowISO(), code, name: d.name.trim(), contact: d.contact.trim(), source: d.source, locationId: d.locationId, fee: Number(d.fee) || 0, status: d.status, intakeDate: d.intakeDate, closeDate: d.closeDate, risk: RISKS.filter(r => d['risk_' + r]), note: d.note.trim() };
   if (['結案', '轉出'].includes(rec.status) && !rec.closeDate) rec.closeDate = today();
   let cid = id;
   if (id) Object.assign(client(id), rec);
@@ -520,7 +523,7 @@ async function saveClient(id) {
 async function deleteClient(id) {
   const n = S.sessions.filter(s => s.clientId === id).length;
   if (!confirm(`確定刪除這位個案${n ? `以及 ${n} 筆晤談紀錄` : ''}？刪除後無法復原。\n（若只是結束服務，建議把狀態改為「結案」）`)) return;
-  S.clients = S.clients.filter(c => c.id !== id); S.sessions = S.sessions.filter(s => s.clientId !== id);
+  tomb(id, ...S.sessions.filter(s => s.clientId === id).map(s => s.id)); S.clients = S.clients.filter(c => c.id !== id); S.sessions = S.sessions.filter(s => s.clientId !== id);
   await persist(); go('clients'); toast('已刪除');
 }
 
@@ -602,8 +605,11 @@ function vSettings() {
   const rs = S.rules.slice().sort((a, b) => a.source.localeCompare(b.source) || b.effective.localeCompare(a.effective));
   h += `<div class="sec">拆帳規則 <button class="btn sm" onclick="editRule()">＋ 新增</button></div><div class="card list">${rs.map(r => `<button class="item" onclick="editRule('${r.id}')"><div class="grow"><div class="t">${SRC[r.source]}案 ${Math.round(r.rate * 100)}%</div><div class="small muted">${r.effective <= '2000-01-01' ? '一直以來' : fmtDateY(r.effective) + ' 起'} · ${r.locationId ? esc(locName(r.locationId)) : '所有地點'}</div></div>${srcBadge(r.source)}</button>`).join('')}</div>
     <p class="tiny muted" style="margin:6px 4px">比例調整時請「新增」一條有生效日的規則，不要改舊的；已經儲存的晤談會保留當時的比例。</p>`;
-  h += `<div class="sec">備份與同步</div><div class="card">
-    <p class="small" style="margin-top:0">資料只以加密形式存在這台裝置。備份檔也是加密的，要用你的密碼才能開。<br>iPhone 和 Mac 之間：在一台匯出，用 AirDrop 或 iCloud 雲碟傳過去，再在另一台匯入。</p>
+  h += `<div class="sec">Google 雲端同步</div><div class="card">` + (gLinked()
+    ? `<p class="small" id="syncStatus" style="margin-top:0">${syncStatusHtml()}</p><div class="btns"><button class="btn primary" onclick="sync(true)">立即同步</button><button class="btn" onclick="gUnlink()">取消連線</button><button class="btn danger" onclick="gWipeCloud()">刪除雲端資料</button></div><p class="tiny muted" style="margin-bottom:0">雲端上只有加密後的檔案，放在你 Google 雲端硬碟裡一般看不到的 App 專屬空間。每台裝置請用同一組密碼。</p>`
+    : `<p class="small" style="margin-top:0">連線後，每次存檔都會自動加密備份到你的 Google 雲端硬碟，iPhone 和 Mac 會自動同步。Google 只看得到加密後的檔案。</p><button class="btn primary" onclick="gConnect()">連線 Google 帳號</button><p class="tiny muted" style="margin-bottom:0">會跳到 Google 登入頁，回來後請再輸入一次密碼解鎖。Google 可能顯示「應用程式未經驗證」，點「繼續」即可，這是你自己建立的應用程式。</p>`) + `</div>`;
+  h += `<div class="sec">手動備份</div><div class="card">
+    <p class="small" style="margin-top:0">備份檔是加密的，要用你的密碼才能開。沒有連線 Google 時，也可以用這個方式在 iPhone 和 Mac 之間搬資料（AirDrop 傳過去再匯入）。</p>
     <p class="small muted">上次備份：${S.lastBackup ? fmtDateY(S.lastBackup) : '從未'}</p>
     <div class="btns"><button class="btn primary" onclick="exportBackup()">匯出加密備份</button><label class="btn">匯入備份<input type="file" accept=".json,application/json" hidden onchange="importBackup(this.files[0]);this.value=''"></label></div></div>`;
   h += `<div class="sec">一般</div><div class="card"><form id="genForm" onsubmit="return false">
@@ -620,6 +626,7 @@ function vSettings() {
 async function saveGeneral() {
   const d = Object.fromEntries(new FormData($('#genForm')));
   for (const k of ['defaultFee', 'autoLockMin', 'staleWeeks', 'filingWarnDays']) { const n = Number(d[k]); if (n > 0 || (k === 'defaultFee' && n >= 0)) S.settings[k] = n; }
+  S.settingsAt = nowISO();
   await persist(); render(); toast('已儲存');
 }
 function editFiling(id) {
@@ -639,7 +646,7 @@ function editFiling(id) {
 async function saveFiling(id) {
   const d = formData();
   if (!d.start || !d.end || d.end < d.start) { toast('請確認起訖日期'); return; }
-  const rec = { locationId: d.locationId, start: d.start, end: d.end, docNo: d.docNo.trim(), agency: d.agency.trim(), note: d.note.trim() };
+  const rec = { updatedAt: nowISO(), locationId: d.locationId, start: d.start, end: d.end, docNo: d.docNo.trim(), agency: d.agency.trim(), note: d.note.trim() };
   if (id) Object.assign(S.filings.find(x => x.id === id), rec); else S.filings.push({ id: uid(), ...rec });
   await persist(); closeSheet(); render(); toast('已儲存');
 }
@@ -657,8 +664,8 @@ function editLocation(id) {
 async function saveLocation(id) {
   const d = formData();
   if (!d.name.trim()) { toast('請填名稱'); return; }
-  const rec = { name: d.name.trim(), short: d.short.trim(), address: d.address.trim(), isHome: !!d.isHome };
-  if (rec.isHome) S.locations.forEach(l => { l.isHome = false; });
+  const rec = { updatedAt: nowISO(), name: d.name.trim(), short: d.short.trim(), address: d.address.trim(), isHome: !!d.isHome };
+  if (rec.isHome) S.locations.forEach(l => { if (l.isHome && l.id !== id) { l.isHome = false; l.updatedAt = rec.updatedAt; } });
   if (id) Object.assign(loc(id), rec); else S.locations.push({ id: uid(), ...rec });
   if (!S.locations.some(l => l.isHome)) toast('提醒：目前沒有設定執業登記處所');
   await persist(); closeSheet(); render();
@@ -666,7 +673,7 @@ async function saveLocation(id) {
 async function deleteLocation(id) {
   if (S.sessions.some(s => s.locationId === id) || S.clients.some(c => c.locationId === id)) { toast('這個地點已有個案或晤談，無法刪除'); return; }
   if (!confirm('確定刪除這個地點？')) return;
-  S.locations = S.locations.filter(l => l.id !== id); S.filings = S.filings.filter(f => f.locationId !== id); S.rules = S.rules.filter(r => r.locationId !== id);
+  tomb(id, ...S.filings.filter(f => f.locationId === id).map(f => f.id), ...S.rules.filter(r => r.locationId === id).map(r => r.id)); S.locations = S.locations.filter(l => l.id !== id); S.filings = S.filings.filter(f => f.locationId !== id); S.rules = S.rules.filter(r => r.locationId !== id);
   await persist(); closeSheet(); render();
 }
 function editRule(id) {
@@ -685,13 +692,13 @@ async function saveRule(id) {
   const d = formData();
   const rate = Number(d.rate) / 100;
   if (!(rate >= 0 && rate <= 1)) { toast('比例需在 0–100 之間'); return; }
-  const rec = { source: d.source, rate, effective: d.effective || '2000-01-01', locationId: d.locationId };
+  const rec = { updatedAt: nowISO(), source: d.source, rate, effective: d.effective || '2000-01-01', locationId: d.locationId };
   if (id) Object.assign(S.rules.find(x => x.id === id), rec); else S.rules.push({ id: uid(), ...rec });
   await persist(); closeSheet(); render(); toast('已儲存');
 }
 async function delItem(coll, id) {
   if (!confirm('確定刪除？')) return;
-  S[coll] = S[coll].filter(x => x.id !== id);
+  tomb(id); S[coll] = S[coll].filter(x => x.id !== id);
   await persist(); closeSheet(); render();
 }
 
@@ -731,7 +738,7 @@ async function doChangePass() {
   const d = formData();
   if (d.p1.length < 8) { toast('密碼至少 8 個字元'); return; }
   if (d.p1 !== d.p2) { toast('兩次輸入不一致'); return; }
-  SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(d.p1, SALT);
+  SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(d.p1, SALT); PASS = d.p1;
   await persist(); closeSheet(); toast('密碼已變更');
 }
 async function wipeAll() {
@@ -739,7 +746,7 @@ async function wipeAll() {
   if (t !== '刪除') return;
   await idb.del('vault'); S = null; KEY = null; closeSheet(); renderLock(false);
 }
-function lock() { S = null; KEY = null; SALT = null; closeSheet(); renderLock(true); }
+function lock() { S = null; KEY = null; SALT = null; PASS = null; closeSheet(); renderLock(true); }
 
 function renderLock(hasVault) {
   $('#app').innerHTML = `<div class="lock"><div class="lock-card">
@@ -752,7 +759,8 @@ function renderLock(hasVault) {
       <button class="btn primary block" id="lockBtn">${hasVault ? '解鎖' : '建立'}</button>
       <div class="err" id="lockErr"></div>
     </form>
-    ${hasVault ? '' : '<p class="tiny muted">至少 8 個字元。忘記密碼就無法還原資料，請另外妥善保存（例如存在 iCloud 鑰匙圈）。</p>'}
+    ${hasVault ? '' : '<p class="tiny muted">至少 8 個字元。忘記密碼就無法還原資料，請另外妥善保存（例如存在 iCloud 鑰匙圈）。</p><div class="hr"></div><p class="small muted">已經在另一台裝置用過，並連線了 Google？</p><button class="btn block" onclick="restoreFromCloud()">從 Google 雲端還原資料</button>'}
+    <p class="small muted" id="lockNote"></p>
   </div></div>`;
   const pw = $('#pw'); setTimeout(() => pw.focus(), 50);
   $('#lockForm').onsubmit = async e => {
@@ -767,17 +775,185 @@ function renderLock(hasVault) {
       if (hasVault) {
         const v = await idb.get('vault');
         SALT = unb64(v.salt); KEY = await deriveKey(pw.value, SALT);
-        S = await unseal(v, KEY);
+        S = await unseal(v, KEY); PASS = pw.value;
       } else {
         SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(pw.value, SALT);
-        S = freshState(); await persist();
+        S = freshState(); PASS = pw.value; await persist();
         if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
       }
-      lastAct = Date.now(); go('today');
+      lastAct = Date.now(); go('today'); if (gToken()) sync();
     } catch (ex) {
       S = null; KEY = null; err.textContent = hasVault ? '密碼不正確' : '建立失敗：' + ex.message;
       btn.disabled = false; btn.textContent = hasVault ? '解鎖' : '建立';
     }
+  };
+}
+
+/* ================= Google 雲端同步 ================= */
+const GCLIENT = '483751929660-phirg86din5q8c85kmfl822fo3trcbic.apps.googleusercontent.com';
+const GSCOPE = 'https://www.googleapis.com/auth/drive.appdata email';
+const GFILE = 'casemgr-vault.json';
+const COLLS = ['locations', 'filings', 'rules', 'clients', 'sessions'];
+const nowISO = () => new Date().toISOString();
+function tomb(...ids) { S.deleted = S.deleted || {}; const t = nowISO(); ids.forEach(id => { S.deleted[id] = t; }); }
+const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
+const gLinked = () => localStorage.getItem('glinked') === '1';
+function gToken() { try { const t = JSON.parse(localStorage.getItem('gtok') || 'null'); return t && t.exp > Date.now() + 60000 ? t.token : null; } catch { return null; } }
+function gAuth() {
+  const st = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem('gstate', st); localStorage.setItem('gtried', String(Date.now()));
+  const p = new URLSearchParams({ client_id: GCLIENT, redirect_uri: redirectUri(), response_type: 'token', scope: GSCOPE, state: st, include_granted_scopes: 'true' });
+  const hint = localStorage.getItem('gemail'); if (hint) p.set('login_hint', hint);
+  location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
+}
+function gConnect() { gAuth(); }
+function gHandleRedirect() {
+  if (!/access_token=|error=/.test(location.hash)) return null;
+  const h = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null, '', location.pathname + location.search);
+  const st = localStorage.getItem('gstate'); localStorage.removeItem('gstate');
+  if (!st || h.get('state') !== st) return '安全檢查未通過';
+  if (h.get('error')) return h.get('error') === 'access_denied' ? '你取消了授權' : h.get('error');
+  if (!(h.get('scope') || '').includes('drive.appdata')) return '沒有勾選 Google 雲端硬碟權限';
+  const token = h.get('access_token');
+  localStorage.setItem('gtok', JSON.stringify({ token, exp: Date.now() + Number(h.get('expires_in') || 3600) * 1000 }));
+  localStorage.setItem('glinked', '1');
+  fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: 'Bearer ' + token } })
+    .then(r => r.ok ? r.json() : null).then(j => { if (j && j.email) { localStorage.setItem('gemail', j.email); updSyncUI(); } }).catch(() => {});
+  return 'ok';
+}
+async function gFetch(url, opt = {}) {
+  const t = gToken();
+  if (!t) throw Object.assign(new Error('需要重新連線 Google'), { auth: true });
+  const r = await fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + t } });
+  if (r.status === 401) { localStorage.removeItem('gtok'); throw Object.assign(new Error('Google 授權已過期'), { auth: true }); }
+  if (!r.ok) throw new Error(`Google 回應 ${r.status}：${(await r.text()).slice(0, 160)}`);
+  return r;
+}
+async function gFind() {
+  const q = encodeURIComponent(`name='${GFILE}'`);
+  const j = await (await gFetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,modifiedTime)&orderBy=modifiedTime desc`)).json();
+  return j.files[0] || null;
+}
+async function gDownload(id) { return (await gFetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`)).json(); }
+async function gUpload(id, blob) {
+  const body = JSON.stringify(blob);
+  if (id) { await gFetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }); return id; }
+  const bd = 'cm' + uid();
+  const multi = `--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: GFILE, parents: ['appDataFolder'] })}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${bd}--`;
+  return (await (await gFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body: multi })).json()).id;
+}
+async function gDelete(id) { await gFetch(`https://www.googleapis.com/drive/v3/files/${id}`, { method: 'DELETE' }); }
+
+// 以「每筆紀錄的更新時間」合併兩份資料；刪除用墓碑標記，避免被另一台裝置加回來
+function mergeState(a, b) {
+  const ts = r => r.updatedAt || r.createdAt || '';
+  const out = { ...a }; let fromRemote = false, localNewer = false;
+  const ad = a.deleted || {}, bd = b.deleted || {}, del = { ...ad };
+  for (const [k, v] of Object.entries(bd)) if (!del[k] || v > del[k]) del[k] = v;
+  for (const [k, v] of Object.entries(ad)) if (!bd[k] || v > bd[k]) localNewer = true;
+  out.deleted = del;
+  for (const c of COLLS) {
+    const m = new Map((a[c] || []).map(r => [r.id, r]));
+    const bIds = new Set();
+    for (const r of b[c] || []) {
+      bIds.add(r.id); const o = m.get(r.id);
+      if (!o || ts(r) > ts(o)) { m.set(r.id, r); fromRemote = true; } else if (ts(o) > ts(r)) localNewer = true;
+    }
+    if ((a[c] || []).some(r => !bIds.has(r.id))) localNewer = true;
+    if ((a[c] || []).some(r => del[r.id] && del[r.id] >= ts(r))) fromRemote = true;
+    out[c] = [...m.values()].filter(r => !(del[r.id] && del[r.id] >= ts(r)));
+  }
+  if ((b.settingsAt || '') > (a.settingsAt || '')) { out.settings = b.settings; out.settingsAt = b.settingsAt; fromRemote = true; }
+  else if ((a.settingsAt || '') > (b.settingsAt || '')) localNewer = true;
+  out.lastBackup = [a.lastBackup, b.lastBackup].filter(Boolean).sort().pop() || null;
+  return { state: out, fromRemote, localNewer };
+}
+async function openRemote(blob) {
+  try { return await unseal(blob, blob.salt === b64(SALT) ? KEY : await deriveKey(PASS, unb64(blob.salt))); } catch { /* 密碼不同 */ }
+  const pw = await askPass('雲端資料的密碼不同', 'Google 雲端上的資料是用另一組密碼加密的（可能在另一台裝置改過密碼）。請輸入那組密碼；合併後，雲端會改用這台裝置的密碼。');
+  if (!pw) return null;
+  try { const d = await unseal(blob, await deriveKey(pw, unb64(blob.salt))); d.__pw = true; return d; } catch { toast('密碼不正確'); return null; }
+}
+
+let syncing = false, syncAgain = false, lastSyncAt = 0, dirty = false;
+let syncState = { status: 'idle', err: '' };
+function syncBtnHtml() {
+  if (!gLinked() || !S) return '';
+  const st = !gToken() ? 'auth' : syncState.status;
+  const t = { idle: '☁︎ 同步', busy: '同步中…', ok: '☁︎ 已同步', auth: '☁︎ 需連線', err: '⚠︎ 未同步' }[st] || '☁︎';
+  return `<button class="btn sm" id="syncBtn" onclick="sync(true)">${t}</button>`;
+}
+function syncStatusHtml() {
+  const last = Number(localStorage.getItem('glastsync') || 0);
+  const st = !gToken() ? '需要重新連線（授權約一小時到期，下次開啟 App 會自動處理）' : ({ busy: '同步中…', err: '上次同步失敗：' + esc(syncState.err || ''), ok: '正常', idle: '待同步' }[syncState.status] || '');
+  return `帳號：${esc(localStorage.getItem('gemail') || '（已連線）')}<br>上次同步：${last ? new Date(last).toLocaleString('zh-TW') : '尚未'}<br>狀態：${st}`;
+}
+function updSyncUI() {
+  const b = $('#syncBtn'); if (b) b.outerHTML = syncBtnHtml();
+  const s = $('#syncStatus'); if (s) s.innerHTML = syncStatusHtml();
+}
+function scheduleSync() { if (!gLinked() || !gToken()) return; clearTimeout(scheduleSync.t); scheduleSync.t = setTimeout(() => sync(), 2500); }
+async function sync(manual) {
+  if (!S || !gLinked()) return;
+  if (!gToken()) { syncState = { status: 'auth' }; updSyncUI(); if (manual) gAuth(); return; }
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; syncState = { status: 'busy' }; updSyncUI();
+  const wasDirty = dirty; dirty = false;
+  try {
+    const f = await gFind();
+    let fromRemote = false, localNewer = !f;
+    if (f) {
+      const data = await openRemote(await gDownload(f.id));
+      if (!data) throw new Error('已取消');
+      if (!S || !KEY) throw new Error('已上鎖');
+      const r = mergeState(S, data);
+      S = r.state; fromRemote = r.fromRemote; localNewer = r.localNewer || data.__pw;
+      if (fromRemote) await idb.set('vault', await seal(S, KEY, SALT));
+    }
+    if (!S || !KEY) throw new Error('已上鎖');
+    if (localNewer || wasDirty || dirty) await gUpload(f && f.id, await seal(S, KEY, SALT));
+    lastSyncAt = Date.now(); localStorage.setItem('glastsync', String(lastSyncAt));
+    syncState = { status: 'ok' };
+    if (fromRemote && S) { render(); toast('已從雲端更新資料'); } else if (manual) toast('已同步');
+  } catch (e) {
+    dirty = dirty || wasDirty;
+    syncState = { status: e.auth ? 'auth' : 'err', err: e.message };
+    if (manual && !e.auth) toast('同步失敗：' + e.message);
+  }
+  syncing = false; updSyncUI();
+  if (syncAgain) { syncAgain = false; sync(); }
+}
+function gUnlink() {
+  if (!confirm('取消連線 Google？雲端上的加密資料會保留，這台裝置之後不再同步。')) return;
+  ['glinked', 'gtok', 'gemail', 'glastsync'].forEach(k => localStorage.removeItem(k));
+  syncState = { status: 'idle' }; render(); toast('已取消連線');
+}
+async function gWipeCloud() {
+  if (!confirm('刪除 Google 雲端上的加密資料，並取消這台裝置的連線？\n這台裝置的資料不受影響。另一台裝置若仍連線，下次同步時會重新上傳它的資料。')) return;
+  try { const f = await gFind(); if (f) await gDelete(f.id); } catch (e) { toast('刪除失敗：' + e.message); return; }
+  ['glinked', 'gtok', 'gemail', 'glastsync'].forEach(k => localStorage.removeItem(k));
+  syncState = { status: 'idle' }; render(); toast('已刪除雲端資料');
+}
+async function restoreFromCloud() {
+  if (!gToken()) { localStorage.setItem('grestore', '1'); gAuth(); return; }
+  const note = $('#lockNote'); if (note) note.textContent = '正在讀取雲端資料…';
+  let f, blob;
+  try { f = await gFind(); if (f) blob = await gDownload(f.id); } catch (e) { if (note) note.textContent = '讀取失敗：' + e.message; return; }
+  if (!f) { if (note) note.textContent = '雲端還沒有資料。請先在原本的裝置連線 Google 並同步一次。'; return; }
+  $('#app').innerHTML = `<div class="lock"><div class="lock-card"><div class="lock-mark">${ICONS.lock}</div><h1>從雲端還原</h1>
+    <p class="small muted">找到雲端資料（最後更新 ${new Date(f.modifiedTime).toLocaleString('zh-TW')}）。<br>請輸入你在原本裝置設定的密碼。</p>
+    <form id="lockForm"><input type="password" id="pw" placeholder="密碼" autocomplete="current-password" required><button class="btn primary block" id="lockBtn">還原並解鎖</button><div class="err" id="lockErr"></div></form>
+    <button class="btn ghost" onclick="renderLock(false)">返回</button></div></div>`;
+  $('#lockForm').onsubmit = async e => {
+    e.preventDefault(); const pw = $('#pw').value, btn = $('#lockBtn'); btn.disabled = true; btn.textContent = '還原中…';
+    try {
+      SALT = unb64(blob.salt); KEY = await deriveKey(pw, SALT); S = await unseal(blob, KEY); PASS = pw;
+      await idb.set('vault', await seal(S, KEY, SALT));
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+      localStorage.setItem('glinked', '1'); lastSyncAt = Date.now(); localStorage.setItem('glastsync', String(lastSyncAt)); syncState = { status: 'ok' };
+      lastAct = Date.now(); go('today'); toast('已從雲端還原');
+    } catch { S = null; KEY = null; $('#lockErr').textContent = '密碼不正確'; btn.disabled = false; btn.textContent = '還原並解鎖'; }
   };
 }
 
@@ -809,6 +985,7 @@ async function loadDemo() {
     if (ACTIVE.includes(c.status) && i !== 5) S.sessions.push({ id: uid(), clientId: c.id, date: addDays(t, i % 7), time: pad(10 + i) + ':00', locationId: c.locationId, mode: '個別', attendance: addDays(t, i % 7) > t ? '已預約' : '完成', fee: c.fee, rate: rateFor(c.source, c.locationId, t), share: addDays(t, i % 7) > t ? 0 : Math.round(c.fee * rateFor(c.source, c.locationId, t)), topic: '', content: '', risk: '', plan: '', demo: true });
   });
   if (away) S.filings.push({ id: uid(), locationId: away.id, start: addDays(t, -120), end: addDays(t, 2), docNo: '（示範）', agency: '', note: '' });
+  const dts = nowISO(); for (const k of ['clients', 'sessions', 'filings']) S[k].forEach(r => { if (!r.updatedAt) r.updatedAt = dts; });
   await persist(); go('today'); toast('已載入示範資料');
 }
 
@@ -819,7 +996,7 @@ const idleTooLong = () => S && Date.now() - lastAct > S.settings.autoLockMin * 6
 setInterval(() => { if (idleTooLong()) lock(); }, 15000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') document.body.classList.add('veil');
-  else { document.body.classList.remove('veil'); if (idleTooLong()) lock(); }
+  else { document.body.classList.remove('veil'); if (idleTooLong()) lock(); else if (S && Date.now() - lastSyncAt > 30000) sync(); }
 });
 addEventListener('pagehide', () => document.body.classList.add('veil'));
 addEventListener('pageshow', () => document.body.classList.remove('veil'));
@@ -828,7 +1005,17 @@ addEventListener('pageshow', () => document.body.classList.remove('veil'));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 (async function boot() {
   if (!window.crypto || !crypto.subtle) { $('#app').innerHTML = '<div class="lock"><p>需要用 https 網址開啟，才能使用加密功能。</p></div>'; return; }
-  try { renderLock(!!(await idb.get('vault'))); }
+  const g = gHandleRedirect();
+  try {
+    const hasVault = !!(await idb.get('vault'));
+    if (g === 'ok' && !hasVault && localStorage.getItem('grestore')) { localStorage.removeItem('grestore'); renderLock(false); restoreFromCloud(); return; }
+    if (hasVault && !g && gLinked() && !gToken() && navigator.onLine && Date.now() - Number(localStorage.getItem('gtried') || 0) > 120000) {
+      $('#app').innerHTML = '<div class="lock"><p class="muted">正在連線 Google 以取得最新資料…</p></div>'; gAuth(); return;
+    }
+    renderLock(hasVault);
+    if (g === 'ok') $('#lockNote').textContent = hasVault ? '已連線 Google，解鎖後會自動同步。' : '已連線 Google。';
+    else if (g) $('#lockNote').textContent = `Google 連線未完成（${g}），可以先離線使用。`;
+  }
   catch (e) { $('#app').innerHTML = `<div class="lock"><p>無法存取本機儲存空間：${esc(e.message)}<br>（請不要用私密瀏覽模式）</p></div>`; }
 })();
 </script>
