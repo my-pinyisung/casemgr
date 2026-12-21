@@ -233,11 +233,16 @@ function rateFor(source, locationId, date) {
   c.sort((a, b) => (b.locationId ? 1 : 0) - (a.locationId ? 1 : 0) || b.effective.localeCompare(a.effective));
   return c.length ? c[0].rate : 0;
 }
-function filingFor(locationId, date) {
+// 報備檢查結果：home＝執業登記處所、ok＝已核准、pending＝申請中且晤談還沒到、late＝申請中但晤談日已到、none＝沒有報備
+function filingCheck(locationId, date) {
   const l = loc(locationId);
-  if (!l || l.isHome) return { home: true };
-  return S.filings.find(f => f.locationId === locationId && f.start <= date && f.end >= date) || null;
+  if (!l || l.isHome) return { st: 'home' };
+  const cover = S.filings.filter(f => f.locationId === locationId && f.start <= date && f.end >= date);
+  const ok = cover.find(f => f.status !== 'pending'); if (ok) return { st: 'ok', f: ok };
+  const p = cover.find(f => f.status === 'pending'); if (p) return { st: date > today() ? 'pending' : 'late', f: p };
+  return { st: 'none' };
 }
+const filingOK = (locationId, date) => ['home', 'ok'].includes(filingCheck(locationId, date).st);
 function clientSessions(cid) { return S.sessions.filter(s => s.clientId === cid).sort(byDT); }
 function sessionNumbers(cid) {
   const m = {}; let n = 0;
@@ -255,11 +260,16 @@ function computeAlerts() {
   const t = today(), out = [];
   for (const l of S.locations.filter(l => !l.isHome)) {
     const up = S.sessions.filter(s => s.locationId === l.id && s.date >= t && s.date <= addDays(t, 60) && s.attendance !== '取消').sort(byDT);
-    const missing = up.filter(s => !filingFor(l.id, s.date));
-    if (missing.length) out.push({ lv: 'danger', html: `<b>${esc(l.short || l.name)}</b>：${missing.length} 場晤談沒有有效的支援報備（最早 ${fmtDate(missing[0].date)}）`, act: `go('settings')` });
-    const past = S.sessions.filter(s => s.locationId === l.id && s.date < t && s.date >= addDays(t, -90) && s.attendance === '完成' && !filingFor(l.id, s.date));
-    if (past.length) out.push({ lv: 'danger', html: `<b>${esc(l.short || l.name)}</b>：近 90 天有 ${past.length} 場已完成晤談不在報備期間內，請核對`, act: `go('settings')` });
-    for (const f of S.filings.filter(f => f.locationId === l.id && f.start <= t && f.end >= t)) {
+    const missing = up.filter(s => ['none', 'late'].includes(filingCheck(l.id, s.date).st));
+    if (missing.length) out.push({ lv: 'danger', html: `<b>${esc(l.short || l.name)}</b>：${missing.length} 場晤談沒有核准的支援報備（最早 ${fmtDate(missing[0].date)}）`, act: `go('settings')` });
+    const past = S.sessions.filter(s => s.locationId === l.id && s.date < t && s.date >= addDays(t, -90) && s.attendance === '完成' && !filingOK(l.id, s.date));
+    if (past.length) out.push({ lv: 'danger', html: `<b>${esc(l.short || l.name)}</b>：近 90 天有 ${past.length} 場已完成晤談不在核准的報備期間內，請核對`, act: `go('settings')` });
+    for (const f of S.filings.filter(f => f.locationId === l.id && f.status === 'pending' && f.end >= t)) {
+      const waiting = up.filter(s => { const c = filingCheck(l.id, s.date); return c.st === 'pending' && c.f === f; }).length;
+      const sent = f.appliedDate ? `${fmtDate(f.appliedDate)} 送出・已 ${daysBetween(f.appliedDate, t)} 天` : '已送出';
+      out.push({ lv: 'warn', html: `<b>${esc(l.short || l.name)}</b> 支援報備審核中（${sent}）${waiting ? `，有 ${waiting} 場晤談等待核准` : ''}。核准後請到設定改為「已核准」`, act: `editFiling('${f.id}')` });
+    }
+    for (const f of S.filings.filter(f => f.locationId === l.id && f.status !== 'pending' && f.start <= t && f.end >= t)) {
       const d = daysBetween(t, f.end);
       const continued = S.filings.some(g => g !== f && g.locationId === l.id && g.start <= addDays(f.end, 1) && g.end > f.end);
       if (d <= S.settings.filingWarnDays && !continued) out.push({ lv: 'warn', html: `<b>${esc(l.short || l.name)}</b> 支援報備將於 ${fmtDate(f.end)} 到期（剩 ${d} 天）`, act: `go('settings')` });
@@ -316,11 +326,12 @@ function render() {
 /* ================= 今日 ================= */
 function sessRow(s, showDate) {
   const c = client(s.clientId) || { code: '?', source: 'referral' };
-  const f = filingFor(s.locationId, s.date);
+  const fc = filingCheck(s.locationId, s.date);
+  const fBadge = { none: '<span class="badge b-danger">未報備</span>', late: '<span class="badge b-danger">報備未核准</span>', pending: '<span class="badge b-warn">報備審核中</span>' }[fc.st] || '';
   return `<button class="item" onclick="editSession('${s.id}')">
     <div class="time">${showDate ? `<div class="tiny muted">${fmtDate(s.date)}</div>` : ''}${esc(s.time || '--:--')}</div>
     <div class="grow"><div class="t">${esc(c.code)} ${(c.risk || []).length ? '<span class="dot"></span>' : ''}</div>
-      <div class="small muted">${esc(locName(s.locationId))} · ${esc(s.mode)} ${srcBadge(c.source)} ${!f ? '<span class="badge b-danger">未報備</span>' : ''}</div></div>
+      <div class="small muted">${esc(locName(s.locationId))} · ${esc(s.mode)} ${srcBadge(c.source)} ${fBadge}</div></div>
     <div class="right">${attBadge(s.attendance)}</div></button>`;
 }
 function vToday() {
@@ -449,9 +460,16 @@ function editSession(id, presetClientId) {
     const c = client(d.clientId);
     if (!s && (!e || e.target.name === 'date') && ['已預約', '完成'].includes(d.attendance)) { d.attendance = d.date > today() ? '已預約' : '完成'; f.querySelector(`input[name=attendance][value="${d.attendance}"]`).checked = true; }
     if (e && e.target.name === 'clientId' && c && !s) { f.locationId.value = c.locationId; f.fee.value = c.fee; d.locationId = c.locationId; d.fee = c.fee; }
-    const fl = filingFor(d.locationId, d.date);
-    $('#filingNote').innerHTML = fl ? (fl.home ? '' : `<div class="alert info" style="margin-top:-4px">支援報備有效：${fmtDate(fl.start)}～${fmtDate(fl.end)}${fl.docNo ? '（' + esc(fl.docNo) + '）' : ''}</div>`)
-      : `<div class="alert danger" style="margin-top:-4px">${esc(locName(d.locationId))} 在這天沒有有效的支援報備</div>`;
+    const fc = filingCheck(d.locationId, d.date), fl = fc.f;
+    const sentTxt = fl && fl.appliedDate ? `（${fmtDate(fl.appliedDate)} 送出）` : '';
+    const notes = {
+      home: () => '',
+      ok: () => `<div class="alert info" style="margin-top:-4px">支援報備已核准：${fl.start.replace(/-/g, '/')}～${fl.end.replace(/-/g, '/')}${fl.docNo ? '（' + esc(fl.docNo) + '）' : ''}</div>`,
+      pending: () => `<div class="alert warn" style="margin-top:-4px">支援報備申請中${sentTxt}，尚未核准。核准後記得到設定更新</div>`,
+      late: () => `<div class="alert danger" style="margin-top:-4px">支援報備還在申請中${sentTxt}，這天尚未核准</div>`,
+      none: () => `<div class="alert danger" style="margin-top:-4px">${esc(locName(d.locationId))} 在這天沒有支援報備</div>`,
+    };
+    $('#filingNote').innerHTML = notes[fc.st]();
     const p = $('#sharePreview');
     if (!c) { p.className = 'preview zero'; p.textContent = '選擇個案後會計算分潤'; return; }
     const rate = rateFor(c.source, d.locationId, d.date);
@@ -466,7 +484,8 @@ async function saveSession(id) {
   const c = client(d.clientId);
   if (!c) { toast('請選擇個案'); return; }
   if (!d.date) { toast('請填日期'); return; }
-  if (!filingFor(d.locationId, d.date) && d.attendance !== '取消' && !confirm(`${locName(d.locationId)} 在 ${d.date} 沒有有效的支援報備。\n仍要儲存嗎？`)) return;
+  const fcs = filingCheck(d.locationId, d.date).st;
+  if (['none', 'late'].includes(fcs) && d.attendance !== '取消' && !confirm(`${locName(d.locationId)} 在 ${d.date} ${fcs === 'late' ? '的支援報備還在申請中、尚未核准' : '沒有支援報備'}。\n仍要儲存嗎？`)) return;
   const fee = Number(d.fee) || 0;
   const rate = rateFor(c.source, d.locationId, d.date);
   const rec = { updatedAt: nowISO(), clientId: c.id, date: d.date, time: d.time, locationId: d.locationId, mode: d.mode, attendance: d.attendance, fee, rate, share: d.attendance === '完成' ? Math.round(fee * rate) : 0, topic: d.topic.trim(), content: d.content.trim(), risk: d.risk.trim(), plan: d.plan.trim() };
@@ -534,14 +553,14 @@ function vReport() {
     const gd = g.filter(s => s.attendance === '完成');
     groups.push({ l, src, n: gd.length, miss: g.filter(s => ['取消', '爽約'].includes(s.attendance)).length, fee: sum(gd, 'fee'), share: sum(gd, 'share') });
   }
-  const unfiled = done.filter(s => !filingFor(s.locationId, s.date));
+  const unfiled = done.filter(s => !filingOK(s.locationId, s.date));
   let h = `<div class="seg">${[['month', '月報'], ['year', '年報']].map(([k, t]) => `<label><input type="radio" name="rm" ${mode === k ? 'checked' : ''} onchange="ui.repMode='${k}';render()"><span>${t}</span></label>`).join('')}</div>`;
   h += mode === 'month'
     ? `<input type="month" value="${ui.repMonth}" onchange="if(this.value){ui.repMonth=this.value;render()}" style="margin-bottom:12px">`
     : `<select onchange="ui.repYear=this.value;render()" style="margin-bottom:12px">${yearsAvail().map(y => opt(y, y + ' 年', ui.repYear)).join('')}</select>`;
   h += `<div class="card"><div class="small muted">${mode === 'month' ? key.replace('-', ' 年 ') + ' 月' : key + ' 年'} 我的收入</div><div class="big">${money(sum(done, 'share'))}</div>
     <div class="small muted">完成 ${done.length} 場 · 個案總收費 ${money(sum(done, 'fee'))} · 取消／爽約 ${ss.filter(s => ['取消', '爽約'].includes(s.attendance)).length} 場</div>${booked.length ? `<div class="small muted">另有已預約 ${booked.length} 場，完成後預計 +${money(sum(booked.map(s => ({ v: s.fee * rateFor((client(s.clientId) || {}).source, s.locationId, s.date) })), 'v'))}</div>` : ''}</div>`;
-  if (unfiled.length) h += `<div class="alert danger">有 ${unfiled.length} 場完成的晤談不在支援報備期間內，請核對</div>`;
+  if (unfiled.length) h += `<div class="alert danger">有 ${unfiled.length} 場完成的晤談不在核准的支援報備期間內，請核對</div>`;
   h += `<div class="sec">依地點 × 來源（對帳用）</div>`;
   h += groups.length ? `<div class="card" style="padding:6px 12px"><table><thead><tr><th>地點／來源</th><th>場次</th><th>收費</th><th>我的收入</th></tr></thead><tbody>
     ${groups.map(g => `<tr><td>${esc(g.l.short || g.l.name)} ${srcBadge(g.src)}${g.miss ? `<div class="tiny muted">另有取消／爽約 ${g.miss}</div>` : ''}</td><td>${g.n}</td><td>${num(g.fee)}</td><td>${num(g.share)}</td></tr>`).join('')}
@@ -566,7 +585,7 @@ async function exportCSV() {
   const ss = S.sessions.filter(s => s.date.startsWith(key)).sort(byDT);
   const q = x => `"${String(x ?? '').replace(/"/g, '""')}"`;
   const lines = [['日期', '時間', '個案代號', '來源', '地點', '形式', '出席', '個案收費', '分潤比例', '我的收入', '支援報備'].map(q).join(',')];
-  for (const s of ss) { const c = client(s.clientId) || {}; const f = filingFor(s.locationId, s.date); lines.push([s.date, s.time, c.code, SRC[c.source], locName(s.locationId), s.mode, s.attendance, s.fee, Math.round(s.rate * 100) + '%', s.share, f ? (f.home ? '執業登記處所' : f.docNo || '有效') : '未報備'].map(q).join(',')); }
+  for (const s of ss) { const c = client(s.clientId) || {}; const fc = filingCheck(s.locationId, s.date); lines.push([s.date, s.time, c.code, SRC[c.source], locName(s.locationId), s.mode, s.attendance, s.fee, Math.round(s.rate * 100) + '%', s.share, ({ home: '執業登記處所', ok: (fc.f && fc.f.docNo) || '已核准', pending: '申請中', late: '申請中（未核准）', none: '未報備' })[fc.st]].map(q).join(',')); }
   await saveFile(`收入明細-${key}.csv`, '\ufeff' + lines.join('\r\n'), 'text/csv');
 }
 async function saveFile(name, text, type) {
@@ -583,6 +602,7 @@ async function saveFile(name, text, type) {
 /* ================= 設定 ================= */
 function filingState(f) {
   const t = today();
+  if (f.status === 'pending') return f.end < t ? '<span class="badge b-mut">申請中・已過期</span>' : '<span class="badge b-warn">申請中</span>';
   if (f.end < t) return '<span class="badge b-mut">已過期</span>';
   if (f.start > t) return '<span class="badge b-mut">尚未開始</span>';
   if (daysBetween(t, f.end) <= S.settings.filingWarnDays) return '<span class="badge b-warn">即將到期</span>';
@@ -592,7 +612,7 @@ function vSettings() {
   const away = S.locations.filter(l => !l.isHome);
   const fs = S.filings.slice().sort((a, b) => b.start.localeCompare(a.start));
   let h = `<div class="sec">支援報備 <button class="btn sm" onclick="editFiling()">＋ 新增</button></div>`;
-  h += fs.length ? `<div class="card list">${fs.map(f => `<button class="item" onclick="editFiling('${f.id}')"><div class="grow"><div class="t">${esc(locName(f.locationId))} ${filingState(f)}</div><div class="small muted">${fmtDateY(f.start)} ～ ${fmtDateY(f.end)}${f.docNo ? ' · ' + esc(f.docNo) : ''}</div></div></button>`).join('')}</div>`
+  h += fs.length ? `<div class="card list">${fs.map(f => `<button class="item" onclick="editFiling('${f.id}')"><div class="grow"><div class="t">${esc(locName(f.locationId))} ${filingState(f)}</div><div class="small muted">${fmtDateY(f.start)} ～ ${fmtDateY(f.end)}${f.docNo ? ' · ' + esc(f.docNo) : ''}${f.status === 'pending' && f.appliedDate ? ' · ' + fmtDate(f.appliedDate) + ' 送出' : ''}</div></div></button>`).join('')}</div>`
     : `<div class="card empty">還沒有報備紀錄。到 ${away.map(l => esc(l.short || l.name)).join('、') || '其他分館'} 接案前，請先登錄核准的期間。</div>`;
   h += `<div class="sec">執業地點 <button class="btn sm" onclick="editLocation()">＋ 新增</button></div><div class="card list">${S.locations.map(l => `<button class="item" onclick="editLocation('${l.id}')"><div class="grow"><div class="t">${esc(l.name)}</div><div class="small muted">${esc(l.address || '未填地址')}</div></div>${l.isHome ? '<span class="badge b-ref">執業登記</span>' : '<span class="badge b-mut">需支援報備</span>'}</button>`).join('')}</div>`;
   const rs = S.rules.slice().sort((a, b) => a.source.localeCompare(b.source) || b.effective.localeCompare(a.effective));
@@ -624,11 +644,15 @@ function editFiling(id) {
   const away = S.locations.filter(l => !l.isHome);
   if (!away.length) { toast('請先新增需要支援報備的地點'); return; }
   const f = id ? S.filings.find(x => x.id === id) : null;
-  const v = f || { locationId: away[0].id, start: today(), end: addDays(today(), 364), docNo: '', agency: '', note: '' };
+  const v = f || { status: 'pending', appliedDate: today(), locationId: away[0].id, start: today(), end: addDays(today(), 364), docNo: '', agency: '', note: '' };
+  const status = v.status === 'pending' ? 'pending' : 'approved';
   openSheet(f ? '編輯支援報備' : '新增支援報備', `<form id="sheetForm" onsubmit="return false">
+    <span class="flabel">狀態</span>${seg('status', [{ v: 'pending', t: '申請中' }, { v: 'approved', t: '已核准' }], status)}
     <label class="f"><span>支援地點</span><select name="locationId">${locOptions(v.locationId, true)}</select></label>
-    <div class="two"><label class="f"><span>核准起日</span><input type="date" name="start" value="${v.start}" required></label><label class="f"><span>核准迄日</span><input type="date" name="end" value="${v.end}" required></label></div>
-    <label class="f"><span>核准文號（選填）</span><input name="docNo" value="${esc(v.docNo)}"></label>
+    <div class="two"><label class="f"><span>支援期間（起）</span><input type="date" name="start" value="${v.start}" required></label><label class="f"><span>支援期間（迄）</span><input type="date" name="end" value="${v.end}" required></label></div>
+    <label class="f"><span>申請送出日</span><input type="date" name="appliedDate" value="${v.appliedDate || ''}"></label>
+    <label class="f"><span>核准文號（核准後填）</span><input name="docNo" value="${esc(v.docNo)}"></label>
+    <p class="tiny muted" style="margin-top:-6px">申請中：未來的晤談顯示黃色「審核中」；到了晤談當天還沒核准，就改成紅色警示。核准後把狀態改成「已核准」，並依核准公文調整起訖日。</p>
     <label class="f"><span>受理衛生局（選填）</span><input name="agency" value="${esc(v.agency)}" placeholder="例：臺北市政府衛生局"></label>
     <label class="f"><span>備註</span><textarea name="note" rows="2" placeholder="例：每週六上午">${esc(v.note)}</textarea></label>
     ${f ? `<button type="button" class="btn danger block" onclick="delItem('filings','${f.id}')">刪除</button>` : ''}</form>`,
@@ -637,7 +661,7 @@ function editFiling(id) {
 async function saveFiling(id) {
   const d = formData();
   if (!d.start || !d.end || d.end < d.start) { toast('請確認起訖日期'); return; }
-  const rec = { updatedAt: nowISO(), locationId: d.locationId, start: d.start, end: d.end, docNo: d.docNo.trim(), agency: d.agency.trim(), note: d.note.trim() };
+  const rec = { updatedAt: nowISO(), status: d.status === 'pending' ? 'pending' : 'approved', appliedDate: d.appliedDate || '', locationId: d.locationId, start: d.start, end: d.end, docNo: d.docNo.trim(), agency: d.agency.trim(), note: d.note.trim() };
   if (id) Object.assign(S.filings.find(x => x.id === id), rec); else S.filings.push({ id: uid(), ...rec });
   await persist(); closeSheet(); render(); toast('已儲存');
 }
@@ -974,7 +998,7 @@ async function loadDemo() {
     }
     if (ACTIVE.includes(c.status) && i !== 5) S.sessions.push({ id: uid(), clientId: c.id, date: addDays(t, i % 7), time: pad(10 + i) + ':00', locationId: c.locationId, mode: '個別', attendance: addDays(t, i % 7) > t ? '已預約' : '完成', fee: c.fee, rate: rateFor(c.source, c.locationId, t), share: addDays(t, i % 7) > t ? 0 : Math.round(c.fee * rateFor(c.source, c.locationId, t)), topic: '', content: '', risk: '', plan: '', demo: true });
   });
-  if (away) S.filings.push({ id: uid(), locationId: away.id, start: addDays(t, -120), end: addDays(t, 2), docNo: '（示範）', agency: '', note: '' });
+  if (away) S.filings.push({ id: uid(), locationId: away.id, start: addDays(t, -120), end: addDays(t, 2), docNo: '（示範）', agency: '', note: '', status: 'approved' });
   const dts = nowISO(); for (const k of ['clients', 'sessions', 'filings']) S[k].forEach(r => { if (!r.updatedAt) r.updatedAt = dts; });
   await persist(); go('today'); toast('已載入示範資料');
 }
