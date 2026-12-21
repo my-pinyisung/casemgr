@@ -199,7 +199,27 @@ async function unseal(blob, key) {
   return JSON.parse(td.decode(pt));
 }
 
-let S = null, KEY = null, SALT = null, PASS = null;
+let S = null, KEY = null, DEKRAW = null, KID = null, META = null, HOLD = false;
+/* 加密架構：一把隨機的「資料鑰匙」加密所有紀錄；資料鑰匙再分別用「密碼」和「恢復碼」各鎖一份存在雲端。
+   兩者任一都能解開資料鑰匙；雲端只有鎖住的版本，沒有密碼或恢復碼就打不開。 */
+const rand = n => crypto.getRandomValues(new Uint8Array(n));
+async function wrapDek(secret) {
+  const salt = rand(16), iv = rand(12), k = await deriveKey(secret, salt);
+  return { salt: b64(salt), iv: b64(iv), ct: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, DEKRAW)) };
+}
+async function unwrapDek(secret, w) {
+  const k = await deriveKey(secret, unb64(w.salt));
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(w.iv) }, k, unb64(w.ct)));
+}
+async function useDek(raw) { DEKRAW = raw; KEY = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']); }
+// 舊版（v1）的資料鑰匙就是由密碼推導出來的那把；取出原始位元，資料不必重新加密
+async function legacyDekRaw(pass, salt) {
+  const base = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, base, 256));
+}
+const RC_ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function newRecoveryCode() { let s = ''; for (const x of rand(25)) s += RC_ABC[x & 31]; return s.match(/.{5}/g).join('-'); }
+function normCode(s) { return String(s || '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '').replace(/(.{5})(?=.)/g, '$1-'); }
 let route = { view: 'today' };
 const ui = { clientFilter: 'active', clientQuery: '', repMode: 'month', repMonth: today().slice(0, 7), repYear: today().slice(0, 4) };
 
@@ -279,6 +299,7 @@ function computeAlerts() {
   if (pend.length) out.push({ lv: 'warn', html: `有 ${pend.length} 場過去的晤談還沒登錄出席（仍是「已預約」）`, act: `go('report')` });
   if (hasOldVault) out.push({ lv: 'warn', html: '這台裝置還有舊版（只存在本機）的資料，點這裡匯入到雲端', act: 'migrateOld()' });
   const lb = S.lastBackup;
+  if (META && META.v === 2 && !META.rcSaved) out.push({ lv: 'danger', html: '<b>恢復碼尚未確認保存</b>：忘記密碼時需要它，請到設定重新產生並存好', act: `go('settings')` });
   if (S.clients.length && (!lb || daysBetween(lb, t) > 30)) out.push({ lv: 'info', html: lb ? `距離上次匯出備份已 ${daysBetween(lb, t)} 天（雲端已有資料，這是額外保險）` : '建議每月匯出一次加密備份，作為雲端之外的額外保險', act: `go('settings')` });
   const risky = S.clients.filter(c => ACTIVE.includes(c.status) && (c.risk || []).length);
   for (const c of risky) out.push({ lv: 'info', html: `<span class="dot"></span>&nbsp;<b>${esc(c.code)}</b> 風險標記：${c.risk.map(esc).join('、')}`, act: `go('client','${c.id}')` });
@@ -306,6 +327,7 @@ const ICONS = {
 };
 function go(view, id) { route = { view, id }; closeSheet(); render(); window.scrollTo(0, 0); }
 function render() {
+  if (HOLD) return;
   if (!S) return;
   const v = route.view;
   const views = { today: vToday, clients: vClients, client: vClient, report: vReport, settings: vSettings };
@@ -629,7 +651,7 @@ function vSettings() {
     <div class="two"><label class="f"><span>幾週沒見要提醒追蹤</span><input type="number" name="staleWeeks" value="${S.settings.staleWeeks}" min="1"></label>
     <label class="f"><span>報備到期前幾天提醒</span><input type="number" name="filingWarnDays" value="${S.settings.filingWarnDays}" min="1"></label></div>
     <button class="btn" onclick="saveGeneral()">儲存設定</button></form></div>`;
-  h += `<div class="sec">安全</div><div class="card"><div class="btns"><button class="btn" onclick="changePass()">變更密碼</button><button class="btn" onclick="lock()">立即上鎖</button></div></div>`;
+  h += `<div class="sec">安全</div><div class="card"><div class="btns"><button class="btn" onclick="changePass()">變更密碼</button><button class="btn" onclick="regenRecovery()">重新產生恢復碼</button><button class="btn" onclick="lock()">立即上鎖</button></div><p class="tiny muted" style="margin-bottom:0">恢復碼：${META && META.rc ? `${META.rcSaved ? '已設定' : '<b style="color:var(--danger,#b42318)">尚未確認保存</b>'}（產生於 ${esc((META.rcAt || '').slice(0, 10))}）。忘記密碼時在解鎖畫面點「忘記密碼」，用恢復碼重設。` : '尚未設定'}</p></div>`;
   h += `<div class="sec">試用與重設</div><div class="card"><div class="btns"><button class="btn" onclick="loadDemo()">載入示範資料</button><button class="btn danger" onclick="wipeAll()">清除全部資料</button></div><p class="tiny muted" style="margin-bottom:0">示範資料都是虛構的，正式使用前請先清除。</p></div>`;
   h += `<p class="tiny muted center" style="text-align:center;margin-top:20px">資料版本 ${S.version} · 最後更新 ${S.updatedAt ? new Date(S.updatedAt).toLocaleString('zh-TW') : '—'}</p>`;
   return { title: '設定', html: h };
@@ -720,7 +742,8 @@ async function delItem(coll, id) {
 /* ================= 備份、密碼 ================= */
 async function exportBackup() {
   S.lastBackup = today();
-  const blob = await seal(S, KEY, SALT);
+  const iv = rand(12);
+  const blob = { app: 'casemgr', v: 2, kid: KID, pw: META.pw, rc: META.rc, iv: b64(iv), ct: b64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, KEY, te.encode(JSON.stringify(S)))) };
   blob.exportedAt = nowISO();
   const ok = await saveFile(`casemgr-backup-${today().replace(/-/g, '')}.json`, JSON.stringify(blob), 'application/json');
   if (ok) { await persist(); render(); toast('已匯出加密備份'); } else S.lastBackup = null;
@@ -738,10 +761,16 @@ async function importBackup(file) {
   if (!file) return;
   let blob;
   try { blob = JSON.parse(await file.text()); if (blob.app !== 'casemgr') throw 0; } catch { toast('這不是本系統的備份檔'); return; }
-  const pw = await askPass('匯入備份', '請輸入「建立這份備份時」使用的密碼。');
+  const pw = await askPass('匯入備份', blob.v === 2 ? '請輸入「建立這份備份時」的密碼，或當時的恢復碼。' : '請輸入「建立這份備份時」使用的密碼。');
   if (!pw) return;
   let data;
-  try { data = await unseal(blob, await deriveKey(pw, unb64(blob.salt))); } catch { toast('密碼不正確'); return; }
+  try {
+    if (blob.v === 2) {
+      let raw; try { raw = await unwrapDek(pw, blob.pw); } catch { raw = await unwrapDek(normCode(pw), blob.rc); }
+      const k = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt']);
+      data = JSON.parse(td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, k, unb64(blob.ct))));
+    } else data = await unseal(blob, await deriveKey(pw, unb64(blob.salt)));
+  } catch { toast('密碼或恢復碼不正確'); return; }
   if (!confirm(`這份備份有 ${data.clients.length} 位個案、${data.sessions.length} 筆晤談。\n\n匯入後會「取代」雲端上目前的全部資料（目前 ${S.clients.length} 位個案、${S.sessions.length} 筆晤談），所有裝置都會跟著更新。確定嗎？`)) return;
   for (const c of COLLS) data[c] = data[c] || [];
   data.settings = { ...freshState().settings, ...(data.settings || {}) };
@@ -749,7 +778,7 @@ async function importBackup(file) {
   await persist(); go('today'); toast('已匯入');
 }
 function changePass() {
-  openSheet('變更密碼', `<form id="sheetForm" onsubmit="return false"><label class="f"><span>新密碼（至少 8 個字元）</span><input type="password" name="p1" autocomplete="new-password"></label><label class="f"><span>再輸入一次</span><input type="password" name="p2" autocomplete="new-password"></label><p class="tiny muted">所有資料會用新密碼重新加密，其他裝置會自動上鎖，請用新密碼解鎖。舊的備份檔仍需要用舊密碼開啟。</p></form>`,
+  openSheet('變更密碼', `<form id="sheetForm" onsubmit="return false"><label class="f"><span>新密碼（至少 8 個字元）</span><input type="password" name="p1" autocomplete="new-password"></label><label class="f"><span>再輸入一次</span><input type="password" name="p2" autocomplete="new-password"></label><p class="tiny muted">其他裝置下次解鎖時改用新密碼。恢復碼不變。舊的備份檔仍用當時的密碼或恢復碼開啟。</p></form>`,
     `<button class="btn" data-close>取消</button><button class="btn primary" onclick="doChangePass()">變更</button>`);
 }
 async function doChangePass() {
@@ -757,9 +786,36 @@ async function doChangePass() {
   if (d.p1.length < 8) { toast('密碼至少 8 個字元'); return; }
   if (d.p1 !== d.p2) { toast('兩次輸入不一致'); return; }
   if (!navigator.onLine) { toast('變更密碼需要連上網路'); return; }
-  SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(d.p1, SALT);
-  await fb.F.setDoc(metaRef(), { salt: b64(SALT), check: await encRec({ ok: 'casemgr' }), updatedAt: nowISO() });
-  saved = new Map(); await persist(); closeSheet(); toast('密碼已變更');
+  META = { ...META, pw: await wrapDek(d.p1), updatedAt: nowISO() };
+  await fb.F.setDoc(metaRef(), META); closeSheet(); toast('密碼已變更，請更新鑰匙圈裡存的密碼');
+}
+async function regenRecovery() {
+  if (!navigator.onLine) { toast('需要連上網路'); return; }
+  if (!confirm('產生新的恢復碼？舊的恢復碼會立即失效。')) return;
+  const code = newRecoveryCode();
+  META = { ...META, rc: await wrapDek(code), rcAt: nowISO(), rcSaved: false };
+  await fb.F.setDoc(metaRef(), META); closeSheet();
+  await showRecovery(code, '新的恢復碼'); go('settings');
+}
+// 顯示恢復碼，直到使用者確認已存好
+function showRecovery(code, title) {
+  HOLD = true; closeSheet();
+  return new Promise(done => {
+    lockShell(`<p class="small" style="font-weight:600">${title}</p>
+      <p class="small muted">忘記密碼時，用這組恢復碼就能重設密碼。<br>它只會顯示這一次，請現在存好。</p>
+      <div id="rcBox" style="font:600 clamp(13px,4.1vw,18px)/1.5 ui-monospace,Menlo,monospace;white-space:nowrap;overflow-x:auto;background:#fff;border:1px solid var(--line,#ddd);border-radius:12px;padding:14px 10px;margin:14px 0;user-select:all;">${code}</div>
+      <button class="btn block" id="rcCopy">複製恢復碼</button>
+      <p class="tiny muted" style="text-align:left">建議存放：iPhone「密碼」App 裡這個網站那筆密碼的「備註」、密碼管理器，或抄在紙上收好。<br>不要只存在這個系統裡，也不要用 email 寄給自己。</p>
+      <label class="small" style="display:flex;gap:8px;align-items:center;justify-content:center;margin:12px 0"><input type="checkbox" id="rcOk"> 我已經把恢復碼存好了</label>
+      <button class="btn primary block" id="rcDone" disabled>繼續</button>`);
+    $('#rcCopy').onclick = async () => { try { await navigator.clipboard.writeText(code); toast('已複製'); } catch { toast('請長按上方文字複製'); } };
+    $('#rcOk').onchange = e => { $('#rcDone').disabled = !e.target.checked; };
+    $('#rcDone').onclick = async () => {
+      META = { ...META, rcSaved: true }; HOLD = false;
+      try { await fb.F.updateDoc(metaRef(), { rcSaved: true }); } catch (e) { console.error(e); }
+      lastAct = Date.now(); done();
+    };
+  });
 }
 async function wipeAll() {
   const t = prompt('這會永久刪除雲端上的全部個案、晤談與設定（所有裝置），無法復原。\n如果確定，請輸入「刪除」：');
@@ -769,7 +825,7 @@ async function wipeAll() {
   const snap = await F.getDocs(F.collection(db, 'users', me().uid, 'records'));
   for (let i = 0; i < snap.docs.length; i += 400) { const b = F.writeBatch(db); snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
   await F.deleteDoc(metaRef());
-  S = null; KEY = null; closeSheet(); toast('已清除'); renderLock();
+  clearKeys(); closeSheet(); toast('已清除'); renderLock();
 }
 
 /* ================= 雲端（Firebase）：登入、加密資料庫、即時同步 ================= */
@@ -860,7 +916,8 @@ function startLive() {
   }, e => { console.error(e); toast('雲端連線錯誤：' + e.message); if (first) { first(); first = null; } }));
   unsubs.push(F.onSnapshot(metaRef(), s => {
     const d = s.data();
-    if (S && KEY && (!d || d.salt !== b64(SALT))) { lockNoteLater = d ? '密碼已在另一台裝置變更，請用新密碼解鎖。' : '雲端資料已被清除。'; lock(); }
+    if (S && KEY && (!d || d.kid !== KID)) { lockNoteLater = d ? '資料鑰匙已在另一台裝置變更，請重新解鎖。' : '雲端資料已被清除。'; lock(); return; }
+    if (d && S) META = d;
   }, () => {}));
   return firstLoad;
 }
@@ -906,14 +963,15 @@ function lockShell(inner) {
   $('#app').innerHTML = `<div class="lock"><div class="lock-card"><div class="lock-mark">${ICONS.lock}</div><h1>個案管理</h1>${inner}<p class="small muted" id="lockNote">${esc(lockNoteLater)}</p></div></div>`;
   lockNoteLater = '';
 }
-function lock() { stopLive(); S = null; KEY = null; SALT = null; closeSheet(); renderLock(); }
+function clearKeys() { S = null; KEY = null; DEKRAW = null; KID = null; META = null; HOLD = false; }
+function lock() { stopLive(); clearKeys(); closeSheet(); renderLock(); }
 function renderLogin() {
   lockShell(`<p class="small muted">用 Google 帳號登入。<br>任何裝置登入後，都會看到同一份最新資料。</p>
     <button class="btn primary block" onclick="gAuth()" style="margin-top:18px">用 Google 帳號登入</button>
     <p class="tiny muted">只有你的帳號能存取資料。Google 可能顯示「這個應用程式未經 Google 驗證」，點「繼續」即可，這是你自己建立的應用程式。</p>`);
 }
 async function renderLock() {
-  stopLive(); S = null; KEY = null; SALT = null;
+  stopLive(); clearKeys();
   if (!me()) return renderLogin();
   lockShell('<p class="small muted">讀取中…</p>');
   let meta;
@@ -929,7 +987,9 @@ async function renderLock() {
       <div class="err" id="lockErr"></div>
     </form>
     ${meta ? '' : '<p class="tiny muted">至少 8 個字元。忘記密碼就無法還原資料，請存進 iCloud 鑰匙圈。之後每台裝置都用這組密碼。</p>'}
+    ${meta && meta.v === 2 ? '<p class="small"><a href="#" id="forgotLink">忘記密碼？用恢復碼重設</a></p>' : ''}
     <p class="tiny muted">${email} · <a href="#" onclick="signOutAll();return false">切換帳號</a></p>`);
+  if ($('#forgotLink')) $('#forgotLink').onclick = e => { e.preventDefault(); renderForgot(meta); };
   const pw = $('#pw'); setTimeout(() => pw.focus(), 50);
   $('#lockForm').onsubmit = async e => {
     e.preventDefault();
@@ -940,22 +1000,67 @@ async function renderLock() {
     }
     btn.disabled = true; btn.textContent = meta ? '解鎖中…' : '建立中…';
     try {
-      if (meta) {
-        SALT = unb64(meta.salt); KEY = await deriveKey(pw.value, SALT);
-        await decRec(meta.check);
+      let code = null;
+      if (meta && meta.v === 2) {
+        let raw; try { raw = await unwrapDek(pw.value, meta.pw); } catch { throw new Error('badpass'); }
+        await useDek(raw); KID = meta.kid; META = meta;
+        await startLive();
+      } else if (meta) {
+        // 舊格式：驗證密碼後升級成「資料鑰匙＋恢復碼」，資料本身不用重新加密
+        await useDek(await legacyDekRaw(pw.value, unb64(meta.salt)));
+        try { await decRec(meta.check); } catch { throw new Error('badpass'); }
+        if (!navigator.onLine) throw new Error('第一次啟用恢復碼需要連上網路');
+        code = newRecoveryCode(); KID = b64(rand(9));
+        META = { v: 2, kid: KID, pw: await wrapDek(pw.value), rc: await wrapDek(code), rcAt: nowISO(), rcSaved: false, check: meta.check, createdAt: meta.createdAt || nowISO(), updatedAt: nowISO() };
+        await fb.F.setDoc(metaRef(), META);
         await startLive();
       } else {
-        SALT = crypto.getRandomValues(new Uint8Array(16)); KEY = await deriveKey(pw.value, SALT);
-        await fb.F.setDoc(metaRef(), { salt: b64(SALT), check: await encRec({ ok: 'casemgr' }), createdAt: nowISO() });
+        await useDek(rand(32)); KID = b64(rand(9)); code = newRecoveryCode();
+        META = { v: 2, kid: KID, pw: await wrapDek(pw.value), rc: await wrapDek(code), rcAt: nowISO(), rcSaved: false, check: await encRec({ ok: 'casemgr' }), createdAt: nowISO() };
+        await fb.F.setDoc(metaRef(), META);
         await startLive();
         if (!S.locations.length) { const f = freshState(); S.locations = f.locations; S.rules = f.rules; }
         await persist();
       }
+      if (code) await showRecovery(code, meta ? '已啟用恢復碼' : '你的恢復碼');
       lastAct = Date.now(); go('today');
     } catch (ex) {
-      stopLive(); S = null; KEY = null;
-      err.textContent = meta ? '密碼不正確' : '建立失敗：' + ex.message;
+      stopLive(); clearKeys();
+      err.textContent = ex.message === 'badpass' ? '密碼不正確' : (meta ? '解鎖失敗：' : '建立失敗：') + ex.message;
       btn.disabled = false; btn.textContent = meta ? '解鎖' : '建立';
+    }
+  };
+}
+// 忘記密碼：用恢復碼解開資料鑰匙，再設定新密碼
+function renderForgot(meta) {
+  lockShell(`<p class="small muted">輸入恢復碼，再設定新密碼。<br>資料會完整保留。</p>
+    <form id="fgForm">
+      <input type="email" autocomplete="username" value="${esc(me().email || '')}" hidden>
+      <input id="rc" placeholder="恢復碼（XXXXX-XXXXX-…）" autocomplete="off" autocapitalize="characters" spellcheck="false" required style="font-family:ui-monospace,Menlo,monospace">
+      <input type="password" id="np1" placeholder="新密碼（至少 8 個字元）" autocomplete="new-password" required>
+      <input type="password" id="np2" placeholder="再輸入一次" autocomplete="new-password" required>
+      <button class="btn primary block" id="fgBtn">重設密碼並解鎖</button>
+      <div class="err" id="fgErr"></div>
+    </form>
+    <p class="small"><a href="#" id="fgBack">返回</a></p>`);
+  $('#fgBack').onclick = e => { e.preventDefault(); renderLock(); };
+  $('#fgForm').onsubmit = async e => {
+    e.preventDefault();
+    const err = $('#fgErr'), btn = $('#fgBtn'), p1 = $('#np1').value; err.textContent = '';
+    if (p1.length < 8) { err.textContent = '密碼至少 8 個字元'; return; }
+    if (p1 !== $('#np2').value) { err.textContent = '兩次輸入不一致'; return; }
+    if (!navigator.onLine) { err.textContent = '重設密碼需要連上網路'; return; }
+    btn.disabled = true; btn.textContent = '處理中…';
+    try {
+      let raw; try { raw = await unwrapDek(normCode($('#rc').value), meta.rc); } catch { throw new Error('恢復碼不正確'); }
+      await useDek(raw); KID = meta.kid;
+      META = { ...meta, pw: await wrapDek(p1), updatedAt: nowISO() };
+      await fb.F.setDoc(metaRef(), META);
+      await startLive();
+      lastAct = Date.now(); go('today'); toast('密碼已重設，請把新密碼存進鑰匙圈');
+    } catch (ex) {
+      stopLive(); clearKeys();
+      err.textContent = ex.message; btn.disabled = false; btn.textContent = '重設密碼並解鎖';
     }
   };
 }
